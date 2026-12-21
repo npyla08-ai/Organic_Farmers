@@ -79,7 +79,7 @@
 
   <main class="container">
     <div id="syncBanner" class="info-banner">
-      <span>
+      <span id="syncBannerText">
         <strong>Tip:</strong> Currently saving on this device. Connect <strong>Supabase</strong> (or your team server) in <strong>Local Only</strong> above so all teammates sync live and avoid duplicates.
       </span>
       <button id="openSyncFromBanner" class="banner-link" type="button">Setup Team Sync</button>
@@ -140,6 +140,7 @@
       </div>
 
       <div class="modal-footer">
+        <button id="copyShareLinkBtn" class="btn-secondary hidden" type="button">Copy Team Link</button>
         <button id="refreshNowBtn" class="btn-secondary" type="button">Sync Now</button>
         <button id="saveSyncBtn" class="btn-primary" type="button">Save &amp; Connect</button>
       </div>

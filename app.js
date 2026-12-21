@@ -28,6 +28,7 @@ const jumpBtn = document.getElementById("jumpBtn");
 const searchInput = document.getElementById("searchInput");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 const syncBanner = document.getElementById("syncBanner");
+const syncBannerText = document.getElementById("syncBannerText");
 const syncDot = document.getElementById("syncDot");
 const syncStatusText = document.getElementById("syncStatusText");
 const syncStatusBtn = document.getElementById("syncStatusBtn");
@@ -41,6 +42,7 @@ const supabaseUrlInput = document.getElementById("supabaseUrlInput");
 const supabaseKeyInput = document.getElementById("supabaseKeyInput");
 const syncUrlWrap = document.getElementById("syncUrlWrap");
 const syncUrlInput = document.getElementById("syncUrlInput");
+const copyShareLinkBtn = document.getElementById("copyShareLinkBtn");
 const saveSyncBtn = document.getElementById("saveSyncBtn");
 const refreshNowBtn = document.getElementById("refreshNowBtn");
 
@@ -89,6 +91,19 @@ function saveLocalStalls() {
 
 function loadSyncConfig() {
   const params = new URLSearchParams(window.location.search);
+  const querySbUrl = params.get("sb_url");
+  const querySbKey = params.get("sb_key");
+  if (querySbUrl && querySbKey) {
+    const cfg = {
+      mode: "supabase",
+      supabaseUrl: normalizeSupabaseUrl(querySbUrl),
+      supabaseAnonKey: querySbKey.trim(),
+      url: ""
+    };
+    localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+    return cfg;
+  }
+
   const querySyncUrl = params.get("sync");
   if (querySyncUrl) {
     const cfg = { mode: "apps_script", url: querySyncUrl.trim() };
@@ -650,6 +665,12 @@ function setSyncBadge(state, label) {
   if (state === "error") syncDot.classList.add("error");
   syncStatusText.textContent = label;
   syncBanner.classList.toggle("hidden", state === "online");
+  if (syncBannerText) {
+    syncBannerText.innerHTML =
+      state === "error"
+        ? "<strong>Sync error:</strong> Could not reach Supabase/server. Check your Project URL, Key, and make sure <code>supabase-schema.sql</code> was run."
+        : "<strong>Tip:</strong> Currently saving on this device. Connect <strong>Supabase</strong> (or your team server) in <strong>Local Only</strong> above so all teammates sync live and avoid duplicates.";
+  }
 }
 
 function startPolling() {
@@ -833,7 +854,38 @@ function updateSyncModalFields() {
   const mode = syncModeSelect.value;
   supabaseFieldsWrap.classList.toggle("hidden", mode !== "supabase");
   syncUrlWrap.classList.toggle("hidden", mode !== "apps_script");
+  copyShareLinkBtn.classList.toggle("hidden", mode !== "supabase" && mode !== "apps_script");
 }
+
+copyShareLinkBtn.addEventListener("click", async () => {
+  const mode = syncModeSelect.value;
+  const shareUrl = new URL(window.location.origin + window.location.pathname);
+
+  if (mode === "supabase") {
+    const sbUrl = normalizeSupabaseUrl(supabaseUrlInput.value);
+    const sbKey = supabaseKeyInput.value.trim();
+    if (!sbUrl || !sbKey) {
+      showToast("Enter your Supabase URL and Key first.");
+      return;
+    }
+    shareUrl.searchParams.set("sb_url", sbUrl);
+    shareUrl.searchParams.set("sb_key", sbKey);
+  } else if (mode === "apps_script") {
+    const scriptUrl = syncUrlInput.value.trim();
+    if (!scriptUrl) {
+      showToast("Enter your Google Apps Script URL first.");
+      return;
+    }
+    shareUrl.searchParams.set("sync", scriptUrl);
+  }
+
+  try {
+    await navigator.clipboard.writeText(shareUrl.toString());
+    showToast("Team link copied! Send it to your teammates.");
+  } catch {
+    window.prompt("Copy and share this link with your teammates:", shareUrl.toString());
+  }
+});
 
 function openSyncModal() {
   syncModeSelect.value = syncCfg.mode === "auto" ? "server" : syncCfg.mode;
