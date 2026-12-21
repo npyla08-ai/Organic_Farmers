@@ -172,6 +172,42 @@
     </div>
   </div>
 
+  <input id="cameraFileInput" type="file" accept="image/*" capture="environment" class="sr-only-input" />
+
+  <!-- Camera Capture Modal (Desktop / Webcam fallback) -->
+  <div id="cameraModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cameraModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="cameraModalTitle">Take Stall Photo</h2>
+        <button id="closeCameraModal" class="icon-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <p id="cameraFallbackMsg" class="modal-intro hidden">
+        Live webcam is unavailable on this browser/connection. Use <strong>Choose Photo</strong> below to take or upload a picture.
+      </p>
+      <div id="cameraVideoWrap" class="camera-video-wrap">
+        <video id="cameraVideo" class="camera-video" autoplay playsinline muted></video>
+      </div>
+      <div class="modal-footer">
+        <label class="btn-secondary file-label-btn">
+          Choose Photo
+          <input id="modalFileInput" type="file" accept="image/*" capture="environment" class="sr-only-input" />
+        </label>
+        <button id="capturePhotoBtn" class="btn-primary" type="button">📷 Capture Photo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Photo Lightbox Modal -->
+  <div id="photoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="photoModalTitle">
+    <div class="modal-card photo-modal-card">
+      <div class="modal-header">
+        <h2 id="photoModalTitle">Stall Photo</h2>
+        <button id="closePhotoModal" class="icon-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <img id="photoModalImg" class="photo-lightbox-img" alt="Captured stall preview" />
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>

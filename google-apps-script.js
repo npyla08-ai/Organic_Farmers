@@ -23,8 +23,12 @@ const HEADERS = [
   "Seller Name",
   "Mobile",
   "Email",
+  "Has Website",
+  "Platforms",
+  "Other Platform",
   "Requirement",
   "Notes",
+  "Photo",
   "Attended By",
   "Updated At"
 ];
@@ -39,7 +43,7 @@ function getOrInitSheet() {
     sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     const rows = [];
     for (let i = 1; i <= DEFAULT_TOTAL_STALLS; i++) {
-      rows.push([i, false, "", "", "", "", "", "", "", "", ""]);
+      rows.push([i, false, "", "", "", "", "", false, "", "", "", "", "", "", ""]);
     }
     sheet.getRange(2, 1, DEFAULT_TOTAL_STALLS, HEADERS.length).setValues(rows);
     sheet.setFrozenRows(1);
@@ -48,6 +52,7 @@ function getOrInitSheet() {
 }
 
 function rowToStall(row) {
+  const rawPlats = String(row[8] || "");
   return {
     stallNumber: Number(row[0]),
     checked: row[1] === true || row[1] === "TRUE" || row[1] === "Yes",
@@ -56,10 +61,14 @@ function rowToStall(row) {
     sellerName: String(row[4] || ""),
     mobile: String(row[5] || ""),
     email: String(row[6] || ""),
-    requirement: String(row[7] || ""),
-    notes: String(row[8] || ""),
-    attendedBy: String(row[9] || ""),
-    updatedAt: String(row[10] || "")
+    hasWebsite: row[7] === true || row[7] === "TRUE" || row[7] === "Yes",
+    platforms: rawPlats ? rawPlats.split(",").map(function(s) { return s.trim(); }).filter(Boolean) : [],
+    otherPlatform: String(row[9] || ""),
+    requirement: String(row[10] || ""),
+    notes: String(row[11] || ""),
+    photo: String(row[12] || ""),
+    attendedBy: String(row[13] || ""),
+    updatedAt: String(row[14] || "")
   };
 }
 
@@ -103,7 +112,7 @@ function doPost(e) {
       const startNum = sheet.getLastRow();
       const extraRows = [];
       for (let n = startNum; n <= num; n++) {
-        extraRows.push([n, false, "", "", "", "", "", "", "", "", ""]);
+        extraRows.push([n, false, "", "", "", "", "", false, "", "", "", "", "", "", ""]);
       }
       sheet.getRange(startNum + 1, 1, extraRows.length, HEADERS.length).setValues(extraRows);
     }
@@ -120,6 +129,10 @@ function doPost(e) {
       return jsonResponse({ ok: false, conflict: true, stall: existing });
     }
 
+    const rawPhoto = String(incoming.photo || "");
+    const safePhoto = rawPhoto.length <= 49000 ? rawPhoto : "";
+    const plats = Array.isArray(incoming.platforms) ? incoming.platforms : [];
+
     const updated = {
       stallNumber: num,
       checked: Boolean(incoming.checked),
@@ -128,8 +141,12 @@ function doPost(e) {
       sellerName: String(incoming.sellerName || ""),
       mobile: String(incoming.mobile || ""),
       email: String(incoming.email || ""),
+      hasWebsite: Boolean(incoming.hasWebsite),
+      platforms: plats,
+      otherPlatform: String(incoming.otherPlatform || ""),
       requirement: String(incoming.requirement || ""),
       notes: String(incoming.notes || ""),
+      photo: safePhoto,
       attendedBy: String(incoming.attendedBy || ""),
       updatedAt: new Date().toISOString()
     };
@@ -142,8 +159,12 @@ function doPost(e) {
       updated.sellerName,
       updated.mobile,
       updated.email,
+      updated.hasWebsite,
+      plats.join(","),
+      updated.otherPlatform,
       updated.requirement,
       updated.notes,
+      updated.photo,
       updated.attendedBy,
       updated.updatedAt
     ]]);

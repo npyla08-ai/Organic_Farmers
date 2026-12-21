@@ -29,6 +29,10 @@ def empty_stall(num: int) -> dict:
         "notes": "",
         "requirement": "",
         "status": "",
+        "hasWebsite": False,
+        "platforms": [],
+        "otherPlatform": "",
+        "photo": "",
         "attendedBy": "",
         "updatedAt": "",
     }
@@ -125,6 +129,14 @@ class OrganicHandler(SimpleHTTPRequestHandler):
                 self._send_json(409, {"ok": False, "conflict": True, "stall": existing})
                 return
 
+            raw_platforms = incoming.get("platforms") or []
+            if isinstance(raw_platforms, str):
+                platforms = [p.strip() for p in raw_platforms.split(",") if p.strip()]
+            elif isinstance(raw_platforms, list):
+                platforms = [str(p).strip() for p in raw_platforms if str(p).strip()]
+            else:
+                platforms = []
+
             updated = {
                 "stallNumber": num,
                 "checked": bool(incoming.get("checked")),
@@ -135,6 +147,10 @@ class OrganicHandler(SimpleHTTPRequestHandler):
                 "notes": str(incoming.get("notes", "")),
                 "requirement": str(incoming.get("requirement", "")),
                 "status": str(incoming.get("status", "")),
+                "hasWebsite": bool(incoming.get("hasWebsite")),
+                "platforms": platforms,
+                "otherPlatform": str(incoming.get("otherPlatform", "")),
+                "photo": str(incoming.get("photo", "")),
                 "attendedBy": str(incoming.get("attendedBy", "")),
                 "updatedAt": datetime.now(timezone.utc).isoformat(),
             }

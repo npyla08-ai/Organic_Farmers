@@ -11,12 +11,20 @@ create table if not exists public.stalls (
   notes text not null default '',
   requirement text not null default '',
   status text not null default '',
+  has_website boolean not null default false,
+  platforms text not null default '',
+  other_platform text not null default '',
+  photo text not null default '',
   attended_by text not null default '',
   updated_at timestamptz not null default now()
 );
 
--- Upgrade existing table cleanly if upgrading from the initial 200-stall schema
+-- Upgrade existing table cleanly if upgrading from an earlier schema
 alter table public.stalls add column if not exists status text not null default '';
+alter table public.stalls add column if not exists has_website boolean not null default false;
+alter table public.stalls add column if not exists platforms text not null default '';
+alter table public.stalls add column if not exists other_platform text not null default '';
+alter table public.stalls add column if not exists photo text not null default '';
 alter table public.stalls drop constraint if exists stalls_stall_number_check;
 alter table public.stalls add constraint stalls_stall_number_check check (stall_number between 1 and 2000);
 
@@ -36,12 +44,18 @@ create policy "Allow public read stalls"
   to anon, authenticated
   using (true);
 
--- Replace previous 11-arg overload if present so only the current signature exists
+-- Replace previous overloads if present so only the current signature exists
 drop function if exists public.upsert_stall(
   integer, boolean, text, text, text, text, text, text, text, boolean, boolean
 );
+drop function if exists public.upsert_stall(
+  integer, boolean, text, text, text, text, text, text, text, text, boolean, boolean
+);
+drop function if exists public.upsert_stall(
+  integer, boolean, text, text, text, text, text, text, text, text, text, boolean, boolean
+);
 
--- Atomic RPC to check & save a stall (supports dynamic stalls > 200 and status)
+-- Atomic RPC to check & save a stall
 create or replace function public.upsert_stall(
   p_stall_number integer,
   p_checked boolean,
@@ -52,6 +66,10 @@ create or replace function public.upsert_stall(
   p_notes text,
   p_requirement text,
   p_status text,
+  p_has_website boolean,
+  p_platforms text,
+  p_other_platform text,
+  p_photo text,
   p_attended_by text,
   p_was_checked boolean default false,
   p_force_unlock boolean default false
@@ -99,6 +117,10 @@ begin
     notes = coalesce(p_notes, ''),
     requirement = coalesce(p_requirement, ''),
     status = coalesce(p_status, ''),
+    has_website = coalesce(p_has_website, false),
+    platforms = coalesce(p_platforms, ''),
+    other_platform = coalesce(p_other_platform, ''),
+    photo = coalesce(p_photo, ''),
     attended_by = coalesce(p_attended_by, ''),
     updated_at = now()
   where stall_number = p_stall_number
@@ -113,7 +135,7 @@ end;
 $$;
 
 grant execute on function public.upsert_stall(
-  integer, boolean, text, text, text, text, text, text, text, text, boolean, boolean
+  integer, boolean, text, text, text, text, text, text, text, boolean, text, text, text, text, boolean, boolean
 ) to anon, authenticated;
 
 -- Enable Supabase Realtime broadcasts for the stalls table

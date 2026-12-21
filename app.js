@@ -18,6 +18,13 @@ const OUTCOMES = [
   { id: "not_needed", label: "✕ Not Needed", shortLabel: "Not Needed" }
 ];
 
+const PLATFORMS = [
+  { id: "amazon", label: "Amazon" },
+  { id: "blinkit", label: "Blinkit" },
+  { id: "bigbasket", label: "BigBasket" },
+  { id: "other", label: "Other" }
+];
+
 let totalStalls = loadTotalStalls();
 let stalls = loadLocalStalls();
 let activeFilter = "all";
@@ -26,6 +33,8 @@ let editingStalls = new Set();
 let pollTimer = null;
 let supabaseClient = null;
 let supabaseChannel = null;
+let activeCameraStall = null;
+let cameraStream = null;
 let syncCfg = loadSyncConfig();
 
 // DOM references
@@ -63,6 +72,21 @@ const copyShareLinkBtn = document.getElementById("copyShareLinkBtn");
 const saveSyncBtn = document.getElementById("saveSyncBtn");
 const refreshNowBtn = document.getElementById("refreshNowBtn");
 
+const cameraFileInput = document.getElementById("cameraFileInput");
+const cameraModal = document.getElementById("cameraModal");
+const cameraModalTitle = document.getElementById("cameraModalTitle");
+const cameraFallbackMsg = document.getElementById("cameraFallbackMsg");
+const cameraVideoWrap = document.getElementById("cameraVideoWrap");
+const closeCameraModal = document.getElementById("closeCameraModal");
+const cameraVideo = document.getElementById("cameraVideo");
+const capturePhotoBtn = document.getElementById("capturePhotoBtn");
+const modalFileInput = document.getElementById("modalFileInput");
+
+const photoModal = document.getElementById("photoModal");
+const photoModalTitle = document.getElementById("photoModalTitle");
+const photoModalImg = document.getElementById("photoModalImg");
+const closePhotoModal = document.getElementById("closePhotoModal");
+
 function loadTotalStalls() {
   try {
     const saved = Number(localStorage.getItem(TOTAL_STALLS_KEY));
@@ -94,6 +118,10 @@ function createEmptyStall(num) {
     notes: "",
     requirement: "",
     status: "",
+    hasWebsite: false,
+    platforms: [],
+    otherPlatform: "",
+    photo: "",
     attendedBy: "",
     updatedAt: ""
   };
@@ -139,7 +167,16 @@ function saveLocalStalls() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stalls));
   } catch {
-    // Ignore storage quota errors
+    // Fallback if many photos fill browser ~5MB localStorage quota
+    try {
+      const compact = {};
+      for (let i = 1; i <= totalStalls; i++) {
+        if (stalls[i]) compact[i] = { ...stalls[i], photo: "" };
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore storage errors
+    }
   }
 }
 
@@ -222,6 +259,7 @@ function matchesFilter(stall) {
       stall.sellerName.toLowerCase().includes(q) ||
       stall.mobile.toLowerCase().includes(q) ||
       stall.email.toLowerCase().includes(q) ||
+      (stall.otherPlatform || "").toLowerCase().includes(q) ||
       stall.attendedBy.toLowerCase().includes(q);
     if (!numMatch && !textMatch) return false;
   }
@@ -315,6 +353,23 @@ function buildStallCardHtml(stall) {
     `;
   }).join("");
 
+  const activePlatforms = Array.isArray(stall.platforms) ? stall.platforms : [];
+  const platformChecksHtml = PLATFORMS.map((plat) => {
+    const isChecked = activePlatforms.includes(plat.id);
+    return `
+      <label class="platform-pill${isChecked ? " selected" : ""}${locked ? " is-disabled" : ""}">
+        <input
+          type="checkbox"
+          data-action="toggle-platform"
+          data-platform="${plat.id}"
+          ${isChecked ? "checked" : ""}
+          ${locked ? "disabled" : ""}
+        />
+        <span>${plat.label}</span>
+      </label>
+    `;
+  }).join("");
+
   const miniActionsHtml = stall.checked
     ? editingStalls.has(stall.stallNumber)
       ? `<button type="button" class="mini-btn" data-action="done-edit">Done</button>
@@ -405,6 +460,38 @@ function buildStallCardHtml(stall) {
           </div>
         </div>
 
+        <div class="presence-section">
+          <label class="has-website-label">
+            <input
+              type="checkbox"
+              data-action="toggle-has-website"
+              ${stall.hasWebsite ? "checked" : ""}
+              ${locked ? "disabled" : ""}
+            />
+            <span>Already has a Website</span>
+          </label>
+
+          <div>
+            <div class="req-title">Selling on Other Platforms</div>
+            <div class="platform-checks">
+              ${platformChecksHtml}
+            </div>
+          </div>
+
+          ${
+            activePlatforms.includes("other")
+              ? `<input
+                   type="text"
+                   class="other-platform-input"
+                   data-field="otherPlatform"
+                   placeholder="Enter other platform (e.g. Zepto, Flipkart, Swiggy Instamart)"
+                   value="${escapeHtml(stall.otherPlatform)}"
+                   ${locked ? "disabled" : ""}
+                 />`
+              : ""
+          }
+        </div>
+
         <div class="req-section">
           <div class="req-title">Requirement Option</div>
           <div class="req-options">
@@ -417,6 +504,43 @@ function buildStallCardHtml(stall) {
           <div class="status-options">
             ${outcomeButtonsHtml}
           </div>
+        </div>
+
+        <div class="photo-section">
+          <div class="photo-actions-row">
+            <label class="camera-btn${locked ? " is-disabled" : ""}" data-action="camera-label">
+              📷 ${stall.photo ? "Retake Photo" : "Take Stall Photo"}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                class="sr-only-input"
+                data-action="stall-file-input"
+                ${locked ? "disabled" : ""}
+              />
+            </label>
+            ${
+              stall.photo && !locked
+                ? `<button type="button" class="mini-btn danger" data-action="remove-photo">Remove Photo</button>`
+                : ""
+            }
+          </div>
+          ${
+            stall.photo
+              ? `<div class="photo-preview-wrap">
+                   <img
+                     class="stall-photo-preview"
+                     src="${stall.photo}"
+                     alt="Stall #${stall.stallNumber} photo"
+                     data-action="view-photo"
+                   />
+                   <div class="photo-caption-bar">
+                     <span>Stall #${stall.stallNumber} Photo</span>
+                     <span>Tap image to zoom</span>
+                   </div>
+                 </div>`
+              : ""
+          }
         </div>
 
         <div class="card-footer">
@@ -491,6 +615,14 @@ function normalizeSupabaseUrl(url) {
     .replace(/\/+$/, "");
 }
 
+function parsePlatformsField(val) {
+  if (Array.isArray(val)) return val.filter(Boolean);
+  if (typeof val === "string" && val.trim()) {
+    return val.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
 function supabaseRowToStall(row) {
   return {
     stallNumber: Number(row.stall_number),
@@ -502,6 +634,10 @@ function supabaseRowToStall(row) {
     notes: row.notes || "",
     requirement: row.requirement || "",
     status: row.status || "",
+    hasWebsite: Boolean(row.has_website),
+    platforms: parsePlatformsField(row.platforms),
+    otherPlatform: row.other_platform || "",
+    photo: row.photo || "",
     attendedBy: row.attended_by || "",
     updatedAt: row.updated_at || ""
   };
@@ -591,6 +727,10 @@ async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = fa
         p_notes: stall.notes || "",
         p_requirement: stall.requirement || "",
         p_status: stall.status || "",
+        p_has_website: Boolean(stall.hasWebsite),
+        p_platforms: Array.isArray(stall.platforms) ? stall.platforms.join(",") : "",
+        p_other_platform: stall.otherPlatform || "",
+        p_photo: stall.photo || "",
         p_attended_by: stall.attendedBy || "",
         p_was_checked: Boolean(wasChecked),
         p_force_unlock: Boolean(forceUnlock)
@@ -825,6 +965,55 @@ stallsGrid.addEventListener("input", (e) => {
   saveLocalStalls();
 });
 
+stallsGrid.addEventListener("change", async (e) => {
+  const websiteCb = e.target.closest('input[data-action="toggle-has-website"]');
+  if (websiteCb) {
+    const card = websiteCb.closest(".stall-card");
+    if (!card) return;
+    const num = Number(card.dataset.stall);
+    stalls[num].hasWebsite = websiteCb.checked;
+    saveLocalStalls();
+    return;
+  }
+
+  const platformCb = e.target.closest('input[data-action="toggle-platform"]');
+  if (platformCb) {
+    const card = platformCb.closest(".stall-card");
+    if (!card) return;
+    const num = Number(card.dataset.stall);
+    const platId = platformCb.dataset.platform;
+    const list = Array.isArray(stalls[num].platforms) ? [...stalls[num].platforms] : [];
+    const idx = list.indexOf(platId);
+    if (platformCb.checked && idx === -1) {
+      list.push(platId);
+    } else if (!platformCb.checked && idx !== -1) {
+      list.splice(idx, 1);
+      if (platId === "other") stalls[num].otherPlatform = "";
+    }
+    stalls[num].platforms = list;
+    saveLocalStalls();
+    rerenderCard(num);
+    return;
+  }
+
+  const input = e.target.closest('input[data-action="stall-file-input"]');
+  if (!input) return;
+  const card = input.closest(".stall-card");
+  if (!card) return;
+  const num = Number(card.dataset.stall);
+  const file = input.files && input.files[0];
+  if (!file || !num) return;
+
+  try {
+    const dataUrl = await compressImageFile(file);
+    savePhotoToStall(num, dataUrl);
+  } catch {
+    showToast("Could not read that image. Please try again.");
+  } finally {
+    input.value = "";
+  }
+});
+
 stallsGrid.addEventListener("click", async (e) => {
   const target = e.target.closest("[data-action]");
   if (!target) return;
@@ -833,6 +1022,18 @@ stallsGrid.addEventListener("click", async (e) => {
   const num = Number(card.dataset.stall);
   const action = target.dataset.action;
   const stall = stalls[num];
+
+  // On desktop with webcam support, intercept label click to open live webcam modal;
+  // on mobile or without getUserMedia, let native <label> -> <input capture="environment"> open the camera.
+  if (action === "camera-label" || action === "stall-file-input") {
+    if (!isMobileDevice() && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      e.preventDefault();
+      if (action === "camera-label") {
+        await openWebcamModalForStall(num);
+      }
+    }
+    return;
+  }
 
   if (action === "select-req") {
     const req = target.dataset.req;
@@ -853,6 +1054,22 @@ stallsGrid.addEventListener("click", async (e) => {
     }
     saveLocalStalls();
     rerenderCard(num);
+    return;
+  }
+
+  if (action === "remove-photo") {
+    stall.photo = "";
+    saveLocalStalls();
+    rerenderCard(num);
+    showToast(`Photo removed from Stall #${num}.`);
+    return;
+  }
+
+  if (action === "view-photo") {
+    if (!stall.photo) return;
+    photoModalTitle.textContent = `Stall #${num}${stall.shopName ? ` · ${stall.shopName}` : ""}`;
+    photoModalImg.src = stall.photo;
+    photoModal.classList.remove("hidden");
     return;
   }
 
@@ -973,8 +1190,12 @@ exportCsvBtn.addEventListener("click", () => {
     "Seller Name",
     "Mobile Number",
     "Email",
+    "Already Has Website",
+    "Platforms",
+    "Other Platform",
     "Requirement",
     "Notes",
+    "Has Photo",
     "Attended By",
     "Updated At"
   ];
@@ -982,7 +1203,12 @@ exportCsvBtn.addEventListener("click", () => {
   const rows = [headers.join(",")];
   for (let i = 1; i <= totalStalls; i++) {
     const s = stalls[i];
-    if (!s || (!s.checked && !s.status && !s.shopName && !s.sellerName && !s.mobile && !s.notes)) continue;
+    if (
+      !s ||
+      (!s.checked && !s.status && !s.photo && !s.hasWebsite && !(s.platforms && s.platforms.length) && !s.shopName && !s.sellerName && !s.mobile && !s.notes)
+    ) {
+      continue;
+    }
     const cols = [
       s.stallNumber,
       s.checked ? "Yes" : "No",
@@ -991,8 +1217,12 @@ exportCsvBtn.addEventListener("click", () => {
       s.sellerName,
       s.mobile,
       s.email,
+      s.hasWebsite ? "Yes" : "No",
+      Array.isArray(s.platforms) ? s.platforms.join(", ") : "",
+      s.otherPlatform,
       s.requirement,
       s.notes,
+      s.photo ? "Yes" : "No",
       s.attendedBy,
       s.updatedAt
     ].map((val) => `"${String(val || "").replace(/"/g, '""')}"`);
@@ -1007,6 +1237,136 @@ exportCsvBtn.addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(url);
   showToast("CSV downloaded!");
+});
+
+// Camera & Photo Compression
+function stopCameraStream() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((track) => track.stop());
+    cameraStream = null;
+  }
+  if (cameraVideo) {
+    cameraVideo.srcObject = null;
+  }
+}
+
+function closeCameraCaptureModal() {
+  stopCameraStream();
+  cameraModal.classList.add("hidden");
+}
+
+function compressCanvasSource(source, width, height, maxDim = 640, quality = 0.6) {
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(source, 0, 0, targetW, targetH);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
+function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          resolve(compressCanvasSource(img, img.naturalWidth, img.naturalHeight));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function savePhotoToStall(num, dataUrl) {
+  if (!num || !stalls[num]) return;
+  stalls[num].photo = dataUrl;
+  saveLocalStalls();
+  rerenderCard(num);
+  showToast(`Photo added to Stall #${num}!`);
+}
+
+function isMobileDevice() {
+  return /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) ||
+    window.matchMedia("(pointer: coarse)").matches;
+}
+
+async function openWebcamModalForStall(num) {
+  activeCameraStall = num;
+  cameraModalTitle.textContent = `Take Photo · Stall #${num}`;
+  cameraFallbackMsg.classList.add("hidden");
+  cameraVideoWrap.classList.remove("hidden");
+  capturePhotoBtn.classList.remove("hidden");
+  cameraModal.classList.remove("hidden");
+
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment" },
+      audio: false
+    });
+    cameraVideo.srcObject = cameraStream;
+    await cameraVideo.play().catch(() => {});
+  } catch {
+    stopCameraStream();
+    cameraFallbackMsg.classList.remove("hidden");
+    cameraVideoWrap.classList.add("hidden");
+    capturePhotoBtn.classList.add("hidden");
+  }
+}
+
+async function handleFileInputSelection(file) {
+  const num = activeCameraStall;
+  if (!file || !num) return;
+
+  try {
+    const dataUrl = await compressImageFile(file);
+    closeCameraCaptureModal();
+    savePhotoToStall(num, dataUrl);
+  } catch {
+    showToast("Could not read that image. Please try again.");
+  }
+}
+
+cameraFileInput.addEventListener("change", async () => {
+  const file = cameraFileInput.files && cameraFileInput.files[0];
+  await handleFileInputSelection(file);
+  cameraFileInput.value = "";
+});
+
+modalFileInput.addEventListener("change", async () => {
+  const file = modalFileInput.files && modalFileInput.files[0];
+  await handleFileInputSelection(file);
+  modalFileInput.value = "";
+});
+
+capturePhotoBtn.addEventListener("click", () => {
+  const num = activeCameraStall;
+  if (!num || !cameraVideo.videoWidth) {
+    showToast("Camera is still loading. Try again or click Choose Photo.");
+    return;
+  }
+  const dataUrl = compressCanvasSource(cameraVideo, cameraVideo.videoWidth, cameraVideo.videoHeight);
+  closeCameraCaptureModal();
+  savePhotoToStall(num, dataUrl);
+});
+
+closeCameraModal.addEventListener("click", closeCameraCaptureModal);
+cameraModal.addEventListener("click", (e) => {
+  if (e.target === cameraModal) closeCameraCaptureModal();
+});
+
+closePhotoModal.addEventListener("click", () => photoModal.classList.add("hidden"));
+photoModal.addEventListener("click", (e) => {
+  if (e.target === photoModal) photoModal.classList.add("hidden");
 });
 
 // Sync Modal logic
