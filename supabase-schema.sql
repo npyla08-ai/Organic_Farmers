@@ -15,6 +15,7 @@ create table if not exists public.stalls (
   platforms text not null default '',
   other_platform text not null default '',
   photo text not null default '',
+  deleted boolean not null default false,
   attended_by text not null default '',
   updated_at timestamptz not null default now()
 );
@@ -25,6 +26,7 @@ alter table public.stalls add column if not exists has_website boolean not null 
 alter table public.stalls add column if not exists platforms text not null default '';
 alter table public.stalls add column if not exists other_platform text not null default '';
 alter table public.stalls add column if not exists photo text not null default '';
+alter table public.stalls add column if not exists deleted boolean not null default false;
 alter table public.stalls drop constraint if exists stalls_stall_number_check;
 alter table public.stalls add constraint stalls_stall_number_check check (stall_number between 1 and 2000);
 
@@ -54,8 +56,11 @@ drop function if exists public.upsert_stall(
 drop function if exists public.upsert_stall(
   integer, boolean, text, text, text, text, text, text, text, text, text, boolean, boolean
 );
+drop function if exists public.upsert_stall(
+  integer, boolean, text, text, text, text, text, text, text, boolean, text, text, text, text, boolean, boolean
+);
 
--- Atomic RPC to check & save a stall
+-- Atomic RPC to check, update, or delete a stall
 create or replace function public.upsert_stall(
   p_stall_number integer,
   p_checked boolean,
@@ -70,6 +75,7 @@ create or replace function public.upsert_stall(
   p_platforms text,
   p_other_platform text,
   p_photo text,
+  p_deleted boolean,
   p_attended_by text,
   p_was_checked boolean default false,
   p_force_unlock boolean default false
@@ -99,7 +105,7 @@ begin
   end if;
 
   -- Prevent duplicate check if another teammate already checked this stall
-  if v_existing.checked and p_checked and not p_was_checked and not p_force_unlock then
+  if v_existing.checked and p_checked and not coalesce(p_deleted, false) and not p_was_checked and not p_force_unlock then
     return jsonb_build_object(
       'ok', false,
       'conflict', true,
@@ -109,7 +115,7 @@ begin
 
   update public.stalls
   set
-    checked = coalesce(p_checked, false),
+    checked = case when coalesce(p_deleted, false) then false else coalesce(p_checked, false) end,
     shop_name = coalesce(p_shop_name, ''),
     seller_name = coalesce(p_seller_name, ''),
     mobile = coalesce(p_mobile, ''),
@@ -121,6 +127,7 @@ begin
     platforms = coalesce(p_platforms, ''),
     other_platform = coalesce(p_other_platform, ''),
     photo = coalesce(p_photo, ''),
+    deleted = coalesce(p_deleted, false),
     attended_by = coalesce(p_attended_by, ''),
     updated_at = now()
   where stall_number = p_stall_number
@@ -135,7 +142,7 @@ end;
 $$;
 
 grant execute on function public.upsert_stall(
-  integer, boolean, text, text, text, text, text, text, text, boolean, text, text, text, text, boolean, boolean
+  integer, boolean, text, text, text, text, text, text, text, boolean, text, text, text, boolean, text, boolean, boolean
 ) to anon, authenticated;
 
 -- Enable Supabase Realtime broadcasts for the stalls table

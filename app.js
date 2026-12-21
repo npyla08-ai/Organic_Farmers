@@ -50,6 +50,7 @@ const tabAllLabel = document.getElementById("tabAllLabel");
 const addOneStallBtn = document.getElementById("addOneStallBtn");
 const addFiveStallsBtn = document.getElementById("addFiveStallsBtn");
 const addTenStallsBtn = document.getElementById("addTenStallsBtn");
+const restoreDeletedBtn = document.getElementById("restoreDeletedBtn");
 const bottomAddOneBtn = document.getElementById("bottomAddOneBtn");
 const bottomAddTenBtn = document.getElementById("bottomAddTenBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
@@ -122,6 +123,7 @@ function createEmptyStall(num) {
     platforms: [],
     otherPlatform: "",
     photo: "",
+    deleted: false,
     attendedBy: "",
     updatedAt: ""
   };
@@ -242,6 +244,7 @@ function getScoutName() {
 }
 
 function matchesFilter(stall) {
+  if (stall.deleted) return false;
   if (activeFilter === "unvisited" && stall.checked) return false;
   if (activeFilter === "visited" && !stall.checked) return false;
   if (activeFilter === "agreed" && stall.status !== "agreed") return false;
@@ -267,6 +270,8 @@ function matchesFilter(stall) {
 }
 
 function updateStats() {
+  let activeTotal = 0;
+  let deletedCount = 0;
   let visited = 0;
   let agreed = 0;
   let later = 0;
@@ -278,6 +283,11 @@ function updateStats() {
   for (let i = 1; i <= totalStalls; i++) {
     const s = stalls[i];
     if (!s) continue;
+    if (s.deleted) {
+      deletedCount++;
+      continue;
+    }
+    activeTotal++;
     if (s.checked) visited++;
     if (s.status === "agreed") agreed++;
     if (s.status === "reach_later") later++;
@@ -287,25 +297,29 @@ function updateStats() {
     if (s.requirement === "both") both++;
   }
 
-  const pct = totalStalls > 0 ? Math.round((visited / totalStalls) * 100) : 0;
-  document.getElementById("progressLabel").innerHTML = `<strong>${visited}</strong> / ${totalStalls} stalls visited`;
+  const pct = activeTotal > 0 ? Math.round((visited / activeTotal) * 100) : 0;
+  document.getElementById("progressLabel").innerHTML = `<strong>${visited}</strong> / ${activeTotal} stalls visited`;
   document.getElementById("progressPercent").textContent = `${pct}%`;
   document.getElementById("progressFill").style.width = `${pct}%`;
   const progressBar = document.getElementById("progressBar");
-  progressBar.setAttribute("aria-valuemax", String(totalStalls));
+  progressBar.setAttribute("aria-valuemax", String(activeTotal));
   progressBar.setAttribute("aria-valuenow", String(visited));
 
   document.getElementById("countAgreed").textContent = String(agreed);
   document.getElementById("countLater").textContent = String(later);
   document.getElementById("countNotNeeded").textContent = String(notNeeded);
-  document.getElementById("countRemaining").textContent = String(totalStalls - visited);
+  document.getElementById("countRemaining").textContent = String(activeTotal - visited);
   document.getElementById("countWeb").textContent = String(web);
   document.getElementById("countMkt").textContent = String(mkt);
   document.getElementById("countBoth").textContent = String(both);
 
-  if (totalStallsDisplay) totalStallsDisplay.textContent = String(totalStalls);
+  if (totalStallsDisplay) totalStallsDisplay.textContent = String(activeTotal);
   if (bottomTotalStalls) bottomTotalStalls.textContent = String(totalStalls);
-  if (tabAllLabel) tabAllLabel.textContent = `All (${totalStalls})`;
+  if (tabAllLabel) tabAllLabel.textContent = `All (${activeTotal})`;
+  if (restoreDeletedBtn) {
+    restoreDeletedBtn.classList.toggle("hidden", deletedCount === 0);
+    restoreDeletedBtn.textContent = `Restore Deleted (${deletedCount})`;
+  }
   if (jumpInput) {
     jumpInput.max = String(totalStalls);
     jumpInput.placeholder = `1–${totalStalls}`;
@@ -370,12 +384,29 @@ function buildStallCardHtml(stall) {
     `;
   }).join("");
 
+  const hasDraftData = Boolean(
+    stall.shopName ||
+    stall.sellerName ||
+    stall.mobile ||
+    stall.email ||
+    stall.notes ||
+    stall.requirement ||
+    stall.status ||
+    stall.hasWebsite ||
+    activePlatforms.length ||
+    stall.otherPlatform ||
+    stall.photo
+  );
+
   const miniActionsHtml = stall.checked
     ? editingStalls.has(stall.stallNumber)
       ? `<button type="button" class="mini-btn" data-action="done-edit">Done</button>
-         <button type="button" class="mini-btn danger" data-action="uncheck">Uncheck</button>`
-      : `<button type="button" class="mini-btn" data-action="edit">Edit</button>`
-    : "";
+         <button type="button" class="mini-btn" data-action="uncheck">Uncheck</button>
+         <button type="button" class="mini-btn danger" data-action="delete-stall" title="Delete Stall #${stall.stallNumber}">🗑 Delete</button>`
+      : `<button type="button" class="mini-btn" data-action="edit">Edit</button>
+         <button type="button" class="mini-btn danger" data-action="delete-stall" title="Delete Stall #${stall.stallNumber}">🗑 Delete</button>`
+    : `${hasDraftData ? `<button type="button" class="mini-btn" data-action="clear-stall">Clear</button>` : ""}
+       <button type="button" class="mini-btn danger" data-action="delete-stall" title="Delete Stall #${stall.stallNumber}">🗑 Delete</button>`;
 
   return `
     <div class="stall-layout">
@@ -638,6 +669,7 @@ function supabaseRowToStall(row) {
     platforms: parsePlatformsField(row.platforms),
     otherPlatform: row.other_platform || "",
     photo: row.photo || "",
+    deleted: Boolean(row.deleted),
     attendedBy: row.attended_by || "",
     updatedAt: row.updated_at || ""
   };
@@ -731,6 +763,7 @@ async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = fa
         p_platforms: Array.isArray(stall.platforms) ? stall.platforms.join(",") : "",
         p_other_platform: stall.otherPlatform || "",
         p_photo: stall.photo || "",
+        p_deleted: Boolean(stall.deleted),
         p_attended_by: stall.attendedBy || "",
         p_was_checked: Boolean(wasChecked),
         p_force_unlock: Boolean(forceUnlock)
@@ -1103,6 +1136,35 @@ stallsGrid.addEventListener("click", async (e) => {
     editingStalls.delete(num);
     await commitStall(num, false, true);
     showToast(`Stall #${num} unchecked.`);
+    return;
+  }
+
+  if (action === "clear-stall") {
+    const ok = window.confirm(`Clear all details entered for Stall #${num}?`);
+    if (!ok) return;
+    editingStalls.delete(num);
+    stalls[num] = createEmptyStall(num);
+    stalls[num].updatedAt = new Date().toISOString();
+    saveLocalStalls();
+    rerenderCard(num);
+    await pushStallToRemote(stalls[num], { forceUnlock: true, wasChecked: false });
+    showToast(`Stall #${num} cleared.`);
+    return;
+  }
+
+  if (action === "delete-stall") {
+    const ok = window.confirm(`Delete Stall #${num}? This removes Stall #${num} from the list.`);
+    if (!ok) return;
+    editingStalls.delete(num);
+    stalls[num] = {
+      ...createEmptyStall(num),
+      deleted: true,
+      updatedAt: new Date().toISOString()
+    };
+    saveLocalStalls();
+    rerenderCard(num);
+    await pushStallToRemote(stalls[num], { forceUnlock: true, wasChecked: false });
+    showToast(`Stall #${num} deleted.`);
   }
 });
 
@@ -1147,10 +1209,40 @@ addTenStallsBtn.addEventListener("click", () => addMoreStalls(10, true));
 bottomAddOneBtn.addEventListener("click", () => addMoreStalls(1, true));
 bottomAddTenBtn.addEventListener("click", () => addMoreStalls(10, true));
 
+if (restoreDeletedBtn) {
+  restoreDeletedBtn.addEventListener("click", async () => {
+    const deletedNums = [];
+    for (let i = 1; i <= totalStalls; i++) {
+      if (stalls[i] && stalls[i].deleted) deletedNums.push(i);
+    }
+    if (deletedNums.length === 0) return;
+    const ok = window.confirm(`Restore ${deletedNums.length} deleted stall(s) back to the list?`);
+    if (!ok) return;
+
+    for (const num of deletedNums) {
+      stalls[num] = {
+        ...createEmptyStall(num),
+        deleted: false,
+        updatedAt: new Date().toISOString()
+      };
+    }
+    saveLocalStalls();
+    renderAllStalls();
+    for (const num of deletedNums) {
+      await pushStallToRemote(stalls[num], { forceUnlock: true, wasChecked: false });
+    }
+    showToast(`Restored ${deletedNums.length} stall(s).`);
+  });
+}
+
 function jumpToStall() {
   const num = Number(jumpInput.value);
   if (!Number.isInteger(num) || num < 1 || num > totalStalls) {
     showToast(`Enter a stall number between 1 and ${totalStalls}.`);
+    return;
+  }
+  if (stalls[num] && stalls[num].deleted) {
+    showToast(`Stall #${num} was deleted. Use "Restore Deleted" at the bottom to bring it back.`);
     return;
   }
   activeFilter = "all";
@@ -1205,6 +1297,7 @@ exportCsvBtn.addEventListener("click", () => {
     const s = stalls[i];
     if (
       !s ||
+      s.deleted ||
       (!s.checked && !s.status && !s.photo && !s.hasWebsite && !(s.platforms && s.platforms.length) && !s.shopName && !s.sellerName && !s.mobile && !s.notes)
     ) {
       continue;

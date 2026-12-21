@@ -33,6 +33,7 @@ def empty_stall(num: int) -> dict:
         "platforms": [],
         "otherPlatform": "",
         "photo": "",
+        "deleted": False,
         "attendedBy": "",
         "updatedAt": "",
     }
@@ -125,7 +126,9 @@ class OrganicHandler(SimpleHTTPRequestHandler):
             was_checked = bool(payload.get("wasChecked"))
             force_unlock = bool(payload.get("forceUnlock"))
 
-            if existing["checked"] and incoming.get("checked") and not was_checked and not force_unlock:
+            is_deleted = bool(incoming.get("deleted"))
+
+            if existing["checked"] and incoming.get("checked") and not is_deleted and not was_checked and not force_unlock:
                 self._send_json(409, {"ok": False, "conflict": True, "stall": existing})
                 return
 
@@ -139,7 +142,7 @@ class OrganicHandler(SimpleHTTPRequestHandler):
 
             updated = {
                 "stallNumber": num,
-                "checked": bool(incoming.get("checked")),
+                "checked": bool(incoming.get("checked")) and not is_deleted,
                 "shopName": str(incoming.get("shopName", "")),
                 "sellerName": str(incoming.get("sellerName", "")),
                 "mobile": str(incoming.get("mobile", "")),
@@ -151,6 +154,7 @@ class OrganicHandler(SimpleHTTPRequestHandler):
                 "platforms": platforms,
                 "otherPlatform": str(incoming.get("otherPlatform", "")),
                 "photo": str(incoming.get("photo", "")),
+                "deleted": bool(incoming.get("deleted")),
                 "attendedBy": str(incoming.get("attendedBy", "")),
                 "updatedAt": datetime.now(timezone.utc).isoformat(),
             }

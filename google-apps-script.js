@@ -29,6 +29,7 @@ const HEADERS = [
   "Requirement",
   "Notes",
   "Photo",
+  "Deleted",
   "Attended By",
   "Updated At"
 ];
@@ -43,7 +44,7 @@ function getOrInitSheet() {
     sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     const rows = [];
     for (let i = 1; i <= DEFAULT_TOTAL_STALLS; i++) {
-      rows.push([i, false, "", "", "", "", "", false, "", "", "", "", "", "", ""]);
+      rows.push([i, false, "", "", "", "", "", false, "", "", "", "", "", false, "", ""]);
     }
     sheet.getRange(2, 1, DEFAULT_TOTAL_STALLS, HEADERS.length).setValues(rows);
     sheet.setFrozenRows(1);
@@ -67,8 +68,9 @@ function rowToStall(row) {
     requirement: String(row[10] || ""),
     notes: String(row[11] || ""),
     photo: String(row[12] || ""),
-    attendedBy: String(row[13] || ""),
-    updatedAt: String(row[14] || "")
+    deleted: row[13] === true || row[13] === "TRUE" || row[13] === "Yes",
+    attendedBy: String(row[14] || ""),
+    updatedAt: String(row[15] || "")
   };
 }
 
@@ -112,7 +114,7 @@ function doPost(e) {
       const startNum = sheet.getLastRow();
       const extraRows = [];
       for (let n = startNum; n <= num; n++) {
-        extraRows.push([n, false, "", "", "", "", "", false, "", "", "", "", "", "", ""]);
+        extraRows.push([n, false, "", "", "", "", "", false, "", "", "", "", "", false, "", ""]);
       }
       sheet.getRange(startNum + 1, 1, extraRows.length, HEADERS.length).setValues(extraRows);
     }
@@ -135,7 +137,7 @@ function doPost(e) {
 
     const updated = {
       stallNumber: num,
-      checked: Boolean(incoming.checked),
+      checked: Boolean(incoming.checked) && !Boolean(incoming.deleted),
       status: String(incoming.status || ""),
       shopName: String(incoming.shopName || ""),
       sellerName: String(incoming.sellerName || ""),
@@ -147,6 +149,7 @@ function doPost(e) {
       requirement: String(incoming.requirement || ""),
       notes: String(incoming.notes || ""),
       photo: safePhoto,
+      deleted: Boolean(incoming.deleted),
       attendedBy: String(incoming.attendedBy || ""),
       updatedAt: new Date().toISOString()
     };
@@ -165,6 +168,7 @@ function doPost(e) {
       updated.requirement,
       updated.notes,
       updated.photo,
+      updated.deleted,
       updated.attendedBy,
       updated.updatedAt
     ]]);

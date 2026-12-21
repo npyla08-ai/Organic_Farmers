@@ -565,6 +565,10 @@ body {
   border-color: #fecaca;
 }
 
+.mini-btn.danger:hover {
+  background: #fee2e2;
+}
+
 /* Fields beside checkbox */
 .fields-grid {
   display: grid;
