@@ -361,6 +361,13 @@ function rerenderCard(num) {
   updateStats();
 }
 
+function normalizeSupabaseUrl(url) {
+  return String(url || "")
+    .trim()
+    .replace(/\/rest\/v1\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
 function supabaseRowToStall(row) {
   return {
     stallNumber: Number(row.stall_number),
@@ -392,9 +399,10 @@ function stopSupabaseRealtime() {
 }
 
 function ensureSupabaseClient() {
-  if (!syncCfg.supabaseUrl || !syncCfg.supabaseAnonKey) return null;
+  const baseUrl = normalizeSupabaseUrl(syncCfg.supabaseUrl);
+  if (!baseUrl || !syncCfg.supabaseAnonKey) return null;
   if (window.supabase && typeof window.supabase.createClient === "function") {
-    supabaseClient = window.supabase.createClient(syncCfg.supabaseUrl, syncCfg.supabaseAnonKey);
+    supabaseClient = window.supabase.createClient(baseUrl, syncCfg.supabaseAnonKey);
   }
   return supabaseClient;
 }
@@ -436,7 +444,7 @@ function startSupabaseRealtime() {
 }
 
 async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = false } = {}) {
-  const baseUrl = (syncCfg.supabaseUrl || "").replace(/\/+$/, "");
+  const baseUrl = normalizeSupabaseUrl(syncCfg.supabaseUrl);
   if (!baseUrl || !syncCfg.supabaseAnonKey) return { ok: false };
 
   try {
@@ -482,7 +490,7 @@ async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = fa
 }
 
 async function pullFromSupabase(silent = true) {
-  const baseUrl = (syncCfg.supabaseUrl || "").replace(/\/+$/, "");
+  const baseUrl = normalizeSupabaseUrl(syncCfg.supabaseUrl);
   if (!baseUrl || !syncCfg.supabaseAnonKey) return;
 
   try {
@@ -842,7 +850,7 @@ syncModal.addEventListener("click", (e) => {
 
 saveSyncBtn.addEventListener("click", async () => {
   const mode = syncModeSelect.value;
-  const supabaseUrl = supabaseUrlInput.value.trim().replace(/\/+$/, "");
+  const supabaseUrl = normalizeSupabaseUrl(supabaseUrlInput.value);
   const supabaseAnonKey = supabaseKeyInput.value.trim();
   const url = syncUrlInput.value.trim();
 
@@ -886,7 +894,7 @@ async function initApp() {
           syncCfg = {
             ...syncCfg,
             mode: "supabase",
-            supabaseUrl: remoteCfg.supabaseUrl.replace(/\/+$/, ""),
+            supabaseUrl: normalizeSupabaseUrl(remoteCfg.supabaseUrl),
             supabaseAnonKey: remoteCfg.supabaseAnonKey
           };
         }
