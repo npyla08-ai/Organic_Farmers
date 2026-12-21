@@ -1,0 +1,8 @@
+.DS_Store
+.env
+.env.*
+.vercel
+__pycache__/
+*.pyc
+stalls-data.json
+node_modules/

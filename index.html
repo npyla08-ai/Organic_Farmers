@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AU Grounds Organic Expo — Stall Scout (1–200)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">🌿</div>
+        <div>
+          <h1>AU Grounds Organic Expo</h1>
+          <p class="subtitle">200-Stall Team Scout · Zero-Duplicate Lead Tracker</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="syncStatusBtn" class="pill-btn sync-pill" type="button" title="Configure team sync">
+          <span class="status-dot" id="syncDot"></span>
+          <span id="syncStatusText">Local Only</span>
+        </button>
+        <button id="exportCsvBtn" class="pill-btn" type="button">⬇ Export CSV</button>
+      </div>
+    </div>
+
+    <div class="stats-strip">
+      <div class="progress-wrap">
+        <div class="progress-labels">
+          <span id="progressLabel"><strong>0</strong> / 200 stalls visited</span>
+          <span id="progressPercent">0%</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="200" aria-valuenow="0" id="progressBar">
+          <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="kpi-row">
+        <div class="kpi-chip kpi-web">Web App: <strong id="countWeb">0</strong></div>
+        <div class="kpi-chip kpi-mkt">Marketing: <strong id="countMkt">0</strong></div>
+        <div class="kpi-chip kpi-both">Both: <strong id="countBoth">0</strong></div>
+        <div class="kpi-chip kpi-left">Remaining: <strong id="countRemaining">200</strong></div>
+      </div>
+    </div>
+  </header>
+
+  <section class="toolbar" aria-label="Filters and scout controls">
+    <div class="toolbar-row">
+      <label class="inline-field scout-field">
+        <span>Your Name</span>
+        <input id="scoutNameInput" type="text" placeholder="e.g. Nikhil" maxlength="40" />
+      </label>
+
+      <label class="inline-field jump-field">
+        <span>Jump to #</span>
+        <div class="jump-group">
+          <input id="jumpInput" type="number" min="1" max="200" placeholder="1–200" inputmode="numeric" />
+          <button id="jumpBtn" type="button">Go</button>
+        </div>
+      </label>
+
+      <label class="inline-field search-field">
+        <span>Search</span>
+        <input id="searchInput" type="search" placeholder="Shop, seller, phone, or #..." />
+      </label>
+    </div>
+
+    <div class="filter-tabs" role="tablist" aria-label="Filter stalls">
+      <button class="filter-tab active" data-filter="all" type="button">All (200)</button>
+      <button class="filter-tab" data-filter="unvisited" type="button">Unvisited</button>
+      <button class="filter-tab" data-filter="visited" type="button">Checked</button>
+      <button class="filter-tab" data-filter="web" type="button">Web App</button>
+      <button class="filter-tab" data-filter="marketing" type="button">Marketing</button>
+      <button class="filter-tab" data-filter="both" type="button">Both</button>
+    </div>
+  </section>
+
+  <main class="container">
+    <div id="syncBanner" class="info-banner">
+      <span>
+        <strong>Tip:</strong> Currently saving on this device. Connect <strong>Supabase</strong> (or your team server) in <strong>Local Only</strong> above so all teammates sync live and avoid duplicates.
+      </span>
+      <button id="openSyncFromBanner" class="banner-link" type="button">Setup Team Sync</button>
+    </div>
+
+    <div id="emptyState" class="empty-state hidden">
+      No stalls match your current search or filter.
+    </div>
+
+    <div id="stallsGrid" class="stalls-grid" aria-live="polite"></div>
+  </main>
+
+  <!-- Team Sync Setup Modal -->
+  <div id="syncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="syncModalTitle">Team Live Sync Settings</h2>
+        <button id="closeSyncModal" class="icon-close" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="modal-intro">
+          Connect a shared endpoint so whenever a teammate checks a stall (e.g. Stall #19), everyone else sees it checked within seconds.
+        </p>
+
+        <label class="modal-field">
+          <span>Sync Mode</span>
+          <select id="syncModeSelect">
+            <option value="supabase">Supabase (Realtime Cloud Sync)</option>
+            <option value="server">Built-in Team Server (same origin /api/stalls)</option>
+            <option value="apps_script">Google Sheet Web App URL (Free Cloud Sync)</option>
+            <option value="local">Local Browser Only (Single Device)</option>
+          </select>
+        </label>
+
+        <div id="supabaseFieldsWrap" class="hidden">
+          <label class="modal-field">
+            <span>Supabase Project URL</span>
+            <input id="supabaseUrlInput" type="url" placeholder="https://your-project.supabase.co" />
+          </label>
+          <label class="modal-field">
+            <span>Supabase Anon Key</span>
+            <input id="supabaseKeyInput" type="text" placeholder="eyJhbGciOi..." />
+          </label>
+        </div>
+
+        <label id="syncUrlWrap" class="modal-field hidden">
+          <span>Google Apps Script Web App URL</span>
+          <input id="syncUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+        </label>
+
+        <div class="modal-help">
+          <strong>Hosting on Vercel + Supabase?</strong>
+          <p>
+            Run <code>supabase-schema.sql</code> in Supabase, set <code>SUPABASE_URL</code> &amp; <code>SUPABASE_ANON_KEY</code> in Vercel Environment Variables, and deploy! Every teammate connects automatically with zero manual setup.
+          </p>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="refreshNowBtn" class="btn-secondary" type="button">Sync Now</button>
+        <button id="saveSyncBtn" class="btn-primary" type="button">Save &amp; Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="app.js"></script>
+</body>
+</html>

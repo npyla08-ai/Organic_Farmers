@@ -1,0 +1,911 @@
+const TOTAL_STALLS = 200;
+const STORAGE_KEY = "au_organic_stalls_v1";
+const SCOUT_NAME_KEY = "au_organic_scout_name";
+const SYNC_CFG_KEY = "au_organic_sync_cfg";
+const POLL_INTERVAL_MS = 6000;
+
+const REQUIREMENTS = [
+  { id: "web", label: "Web Application" },
+  { id: "marketing", label: "Marketing" },
+  { id: "both", label: "Both" }
+];
+
+let stalls = loadLocalStalls();
+let activeFilter = "all";
+let searchQuery = "";
+let editingStalls = new Set();
+let pollTimer = null;
+let supabaseClient = null;
+let supabaseChannel = null;
+let syncCfg = loadSyncConfig();
+
+// DOM references
+const stallsGrid = document.getElementById("stallsGrid");
+const emptyState = document.getElementById("emptyState");
+const scoutNameInput = document.getElementById("scoutNameInput");
+const jumpInput = document.getElementById("jumpInput");
+const jumpBtn = document.getElementById("jumpBtn");
+const searchInput = document.getElementById("searchInput");
+const exportCsvBtn = document.getElementById("exportCsvBtn");
+const syncBanner = document.getElementById("syncBanner");
+const syncDot = document.getElementById("syncDot");
+const syncStatusText = document.getElementById("syncStatusText");
+const syncStatusBtn = document.getElementById("syncStatusBtn");
+const openSyncFromBanner = document.getElementById("openSyncFromBanner");
+
+const syncModal = document.getElementById("syncModal");
+const closeSyncModal = document.getElementById("closeSyncModal");
+const syncModeSelect = document.getElementById("syncModeSelect");
+const supabaseFieldsWrap = document.getElementById("supabaseFieldsWrap");
+const supabaseUrlInput = document.getElementById("supabaseUrlInput");
+const supabaseKeyInput = document.getElementById("supabaseKeyInput");
+const syncUrlWrap = document.getElementById("syncUrlWrap");
+const syncUrlInput = document.getElementById("syncUrlInput");
+const saveSyncBtn = document.getElementById("saveSyncBtn");
+const refreshNowBtn = document.getElementById("refreshNowBtn");
+
+function createEmptyStall(num) {
+  return {
+    stallNumber: num,
+    checked: false,
+    shopName: "",
+    sellerName: "",
+    mobile: "",
+    email: "",
+    notes: "",
+    requirement: "",
+    attendedBy: "",
+    updatedAt: ""
+  };
+}
+
+function loadLocalStalls() {
+  const base = {};
+  for (let i = 1; i <= TOTAL_STALLS; i++) {
+    base[i] = createEmptyStall(i);
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    for (let i = 1; i <= TOTAL_STALLS; i++) {
+      if (parsed[i]) {
+        base[i] = { ...base[i], ...parsed[i], stallNumber: i };
+      }
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return base;
+}
+
+function saveLocalStalls() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stalls));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadSyncConfig() {
+  const params = new URLSearchParams(window.location.search);
+  const querySyncUrl = params.get("sync");
+  if (querySyncUrl) {
+    const cfg = { mode: "apps_script", url: querySyncUrl.trim() };
+    localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+    return cfg;
+  }
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(SYNC_CFG_KEY) || "null");
+    if (saved && saved.mode) return saved;
+  } catch {
+    // Ignore invalid JSON
+  }
+
+  // Auto-use built-in server when served over http(s) if available
+  return {
+    mode: window.location.protocol.startsWith("http") ? "auto" : "local",
+    url: ""
+  };
+}
+
+function saveSyncConfig(cfg) {
+  syncCfg = cfg;
+  localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+}
+
+function showToast(msg) {
+  const toast = document.getElementById("toast");
+  toast.textContent = msg;
+  toast.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => toast.classList.add("hidden"), 2800);
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getScoutName() {
+  return (scoutNameInput.value || "").trim() || "Teammate";
+}
+
+function matchesFilter(stall) {
+  if (activeFilter === "unvisited" && stall.checked) return false;
+  if (activeFilter === "visited" && !stall.checked) return false;
+  if (activeFilter === "web" && stall.requirement !== "web") return false;
+  if (activeFilter === "marketing" && stall.requirement !== "marketing") return false;
+  if (activeFilter === "both" && stall.requirement !== "both") return false;
+
+  if (searchQuery) {
+    const q = searchQuery.toLowerCase();
+    const numMatch = String(stall.stallNumber) === q || `#${stall.stallNumber}` === q;
+    const textMatch =
+      stall.shopName.toLowerCase().includes(q) ||
+      stall.sellerName.toLowerCase().includes(q) ||
+      stall.mobile.toLowerCase().includes(q) ||
+      stall.email.toLowerCase().includes(q) ||
+      stall.attendedBy.toLowerCase().includes(q);
+    if (!numMatch && !textMatch) return false;
+  }
+  return true;
+}
+
+function updateStats() {
+  let visited = 0;
+  let web = 0;
+  let mkt = 0;
+  let both = 0;
+
+  for (let i = 1; i <= TOTAL_STALLS; i++) {
+    const s = stalls[i];
+    if (s.checked) visited++;
+    if (s.requirement === "web") web++;
+    if (s.requirement === "marketing") mkt++;
+    if (s.requirement === "both") both++;
+  }
+
+  const pct = Math.round((visited / TOTAL_STALLS) * 100);
+  document.getElementById("progressLabel").innerHTML = `<strong>${visited}</strong> / ${TOTAL_STALLS} stalls visited`;
+  document.getElementById("progressPercent").textContent = `${pct}%`;
+  document.getElementById("progressFill").style.width = `${pct}%`;
+  document.getElementById("progressBar").setAttribute("aria-valuenow", String(visited));
+
+  document.getElementById("countWeb").textContent = String(web);
+  document.getElementById("countMkt").textContent = String(mkt);
+  document.getElementById("countBoth").textContent = String(both);
+  document.getElementById("countRemaining").textContent = String(TOTAL_STALLS - visited);
+}
+
+function buildStallCardHtml(stall) {
+  const locked = stall.checked && !editingStalls.has(stall.stallNumber);
+  const statusText = stall.checked
+    ? `Visited${stall.attendedBy ? ` by ${escapeHtml(stall.attendedBy)}` : ""}`
+    : "Pending visit";
+
+  const reqButtonsHtml = REQUIREMENTS.map((req) => {
+    const selected = stall.requirement === req.id ? "selected" : "";
+    return `
+      <button
+        type="button"
+        class="req-btn ${selected}"
+        data-action="select-req"
+        data-req="${req.id}"
+        ${locked ? "disabled" : ""}
+      >${req.label}</button>
+    `;
+  }).join("");
+
+  const miniActionsHtml = stall.checked
+    ? editingStalls.has(stall.stallNumber)
+      ? `<button type="button" class="mini-btn" data-action="done-edit">Done</button>
+         <button type="button" class="mini-btn danger" data-action="uncheck">Uncheck</button>`
+      : `<button type="button" class="mini-btn" data-action="edit">Edit</button>`
+    : "";
+
+  return `
+    <div class="stall-layout">
+      <div class="stall-check-col">
+        <span class="stall-num">#${stall.stallNumber}</span>
+        <label class="stall-checkbox-wrap" title="${stall.checked ? "Checked (locked to avoid duplicates)" : "Check stall as visited"}">
+          <input
+            type="checkbox"
+            class="stall-checkbox"
+            data-action="toggle-check"
+            ${stall.checked ? "checked" : ""}
+            ${locked ? "disabled" : ""}
+          />
+        </label>
+        ${stall.checked ? `<span class="lock-tag">${locked ? "Locked" : "Editing"}</span>` : ""}
+      </div>
+
+      <div class="stall-body">
+        <div class="stall-header-meta">
+          <span class="status-pill">${statusText}</span>
+          <div class="card-mini-actions">${miniActionsHtml}</div>
+        </div>
+
+        <div class="fields-grid">
+          <div class="field-box">
+            <label for="shop-${stall.stallNumber}">Shop Name</label>
+            <input
+              id="shop-${stall.stallNumber}"
+              type="text"
+              data-field="shopName"
+              placeholder="e.g. Green Harvest"
+              value="${escapeHtml(stall.shopName)}"
+              ${locked ? "disabled" : ""}
+            />
+          </div>
+
+          <div class="field-box">
+            <label for="seller-${stall.stallNumber}">Seller Name</label>
+            <input
+              id="seller-${stall.stallNumber}"
+              type="text"
+              data-field="sellerName"
+              placeholder="Farmer / owner name"
+              value="${escapeHtml(stall.sellerName)}"
+              ${locked ? "disabled" : ""}
+            />
+          </div>
+
+          <div class="field-box">
+            <label for="mobile-${stall.stallNumber}">Mobile Number</label>
+            <input
+              id="mobile-${stall.stallNumber}"
+              type="tel"
+              inputmode="tel"
+              data-field="mobile"
+              placeholder="10-digit mobile"
+              value="${escapeHtml(stall.mobile)}"
+              ${locked ? "disabled" : ""}
+            />
+          </div>
+
+          <div class="field-box">
+            <label for="email-${stall.stallNumber}">Email (Optional)</label>
+            <input
+              id="email-${stall.stallNumber}"
+              type="email"
+              data-field="email"
+              placeholder="Optional email"
+              value="${escapeHtml(stall.email)}"
+              ${locked ? "disabled" : ""}
+            />
+          </div>
+
+          <div class="field-box full">
+            <label for="notes-${stall.stallNumber}">Requirement Notes / Remarks</label>
+            <textarea
+              id="notes-${stall.stallNumber}"
+              data-field="notes"
+              placeholder="Extra details (products sold, follow-up time, etc.)"
+              ${locked ? "disabled" : ""}
+            >${escapeHtml(stall.notes)}</textarea>
+          </div>
+        </div>
+
+        <div class="req-section">
+          <div class="req-title">Requirement Option</div>
+          <div class="req-options">
+            ${reqButtonsHtml}
+          </div>
+        </div>
+
+        <div class="card-footer">
+          <button
+            type="button"
+            class="req-none-btn ${stall.requirement === "none" ? "selected" : ""}"
+            data-action="select-req"
+            data-req="none"
+            ${locked ? "disabled" : ""}
+          >${stall.requirement === "none" ? "✓ No Requirement" : "No Requirement"}</button>
+
+          ${
+            !stall.checked
+              ? `<button type="button" class="save-check-btn" data-action="save-check">✓ Check &amp; Save Stall</button>`
+              : editingStalls.has(stall.stallNumber)
+              ? `<button type="button" class="save-check-btn" data-action="done-edit">Save Changes</button>`
+              : ""
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAllStalls() {
+  const fragment = document.createDocumentFragment();
+  let visibleCount = 0;
+
+  for (let i = 1; i <= TOTAL_STALLS; i++) {
+    const stall = stalls[i];
+    if (!matchesFilter(stall)) continue;
+    visibleCount++;
+
+    const card = document.createElement("article");
+    card.id = `stall-${i}`;
+    card.dataset.stall = String(i);
+    card.className = `stall-card${stall.checked ? " is-checked" : ""}`;
+    card.innerHTML = buildStallCardHtml(stall);
+    fragment.appendChild(card);
+  }
+
+  stallsGrid.innerHTML = "";
+  stallsGrid.appendChild(fragment);
+  emptyState.classList.toggle("hidden", visibleCount > 0);
+  updateStats();
+}
+
+function rerenderCard(num) {
+  const existing = document.getElementById(`stall-${num}`);
+  const stall = stalls[num];
+  if (!existing) {
+    renderAllStalls();
+    return;
+  }
+  if (!matchesFilter(stall)) {
+    existing.remove();
+    emptyState.classList.toggle("hidden", stallsGrid.children.length > 0);
+    updateStats();
+    return;
+  }
+  existing.className = `stall-card${stall.checked ? " is-checked" : ""}`;
+  existing.innerHTML = buildStallCardHtml(stall);
+  updateStats();
+}
+
+function supabaseRowToStall(row) {
+  return {
+    stallNumber: Number(row.stall_number),
+    checked: Boolean(row.checked),
+    shopName: row.shop_name || "",
+    sellerName: row.seller_name || "",
+    mobile: row.mobile || "",
+    email: row.email || "",
+    notes: row.notes || "",
+    requirement: row.requirement || "",
+    attendedBy: row.attended_by || "",
+    updatedAt: row.updated_at || ""
+  };
+}
+
+function getSupabaseHeaders() {
+  return {
+    "Content-Type": "application/json",
+    apikey: syncCfg.supabaseAnonKey,
+    Authorization: `Bearer ${syncCfg.supabaseAnonKey}`
+  };
+}
+
+function stopSupabaseRealtime() {
+  if (supabaseClient && supabaseChannel) {
+    supabaseClient.removeChannel(supabaseChannel);
+  }
+  supabaseChannel = null;
+}
+
+function ensureSupabaseClient() {
+  if (!syncCfg.supabaseUrl || !syncCfg.supabaseAnonKey) return null;
+  if (window.supabase && typeof window.supabase.createClient === "function") {
+    supabaseClient = window.supabase.createClient(syncCfg.supabaseUrl, syncCfg.supabaseAnonKey);
+  }
+  return supabaseClient;
+}
+
+function startSupabaseRealtime() {
+  stopSupabaseRealtime();
+  const client = ensureSupabaseClient();
+  if (!client) return;
+
+  supabaseChannel = client
+    .channel("stalls-live")
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "stalls" },
+      (payload) => {
+        if (!payload.new) return;
+        const incoming = supabaseRowToStall(payload.new);
+        const num = incoming.stallNumber;
+        if (!num || num < 1 || num > TOTAL_STALLS) return;
+        if (editingStalls.has(num)) return;
+
+        const activeEl = document.activeElement;
+        const activeCard = activeEl ? activeEl.closest(".stall-card") : null;
+        const activeNum = activeCard ? Number(activeCard.dataset.stall) : null;
+        if (num === activeNum && !incoming.checked) return;
+
+        if (incoming.updatedAt !== stalls[num].updatedAt) {
+          stalls[num] = incoming;
+          saveLocalStalls();
+          rerenderCard(num);
+        }
+      }
+    )
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        setSyncBadge("online", "Supabase Live");
+      }
+    });
+}
+
+async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = false } = {}) {
+  const baseUrl = (syncCfg.supabaseUrl || "").replace(/\/+$/, "");
+  if (!baseUrl || !syncCfg.supabaseAnonKey) return { ok: false };
+
+  try {
+    const res = await fetch(`${baseUrl}/rest/v1/rpc/upsert_stall`, {
+      method: "POST",
+      headers: getSupabaseHeaders(),
+      body: JSON.stringify({
+        p_stall_number: stall.stallNumber,
+        p_checked: Boolean(stall.checked),
+        p_shop_name: stall.shopName || "",
+        p_seller_name: stall.sellerName || "",
+        p_mobile: stall.mobile || "",
+        p_email: stall.email || "",
+        p_notes: stall.notes || "",
+        p_requirement: stall.requirement || "",
+        p_attended_by: stall.attendedBy || "",
+        p_was_checked: Boolean(wasChecked),
+        p_force_unlock: Boolean(forceUnlock)
+      })
+    });
+    if (!res.ok) throw new Error("Supabase RPC error");
+    const data = await res.json();
+
+    if (data && data.conflict && data.stall) {
+      const serverStall = supabaseRowToStall(data.stall);
+      stalls[stall.stallNumber] = serverStall;
+      saveLocalStalls();
+      rerenderCard(stall.stallNumber);
+      showToast(`Stall #${stall.stallNumber} was already checked by ${serverStall.attendedBy || "a teammate"}!`);
+      return { ok: false, conflict: true };
+    }
+    if (data && data.stall) {
+      stalls[stall.stallNumber] = supabaseRowToStall(data.stall);
+      saveLocalStalls();
+      rerenderCard(stall.stallNumber);
+    }
+    setSyncBadge("online", "Supabase Live");
+    return { ok: true };
+  } catch {
+    setSyncBadge("error", "Sync Offline (Saved Locally)");
+    return { ok: false };
+  }
+}
+
+async function pullFromSupabase(silent = true) {
+  const baseUrl = (syncCfg.supabaseUrl || "").replace(/\/+$/, "");
+  if (!baseUrl || !syncCfg.supabaseAnonKey) return;
+
+  try {
+    const res = await fetch(`${baseUrl}/rest/v1/stalls?select=*&order=stall_number.asc`, {
+      headers: getSupabaseHeaders(),
+      cache: "no-store"
+    });
+    if (!res.ok) throw new Error("Supabase fetch failed");
+    const rows = await res.json();
+    const changedStalls = [];
+    const activeEl = document.activeElement;
+    const activeCard = activeEl ? activeEl.closest(".stall-card") : null;
+    const activeStallNum = activeCard ? Number(activeCard.dataset.stall) : null;
+
+    for (const row of rows) {
+      const remote = supabaseRowToStall(row);
+      const i = remote.stallNumber;
+      if (i < 1 || i > TOTAL_STALLS) continue;
+      if (editingStalls.has(i)) continue;
+      if (i === activeStallNum && !remote.checked) continue;
+
+      if (remote.updatedAt && remote.updatedAt !== stalls[i].updatedAt) {
+        stalls[i] = remote;
+        changedStalls.push(i);
+      }
+    }
+
+    if (changedStalls.length > 0) {
+      saveLocalStalls();
+      if (changedStalls.length > 20) {
+        renderAllStalls();
+      } else {
+        changedStalls.forEach((num) => rerenderCard(num));
+      }
+    }
+    setSyncBadge("online", "Supabase Live");
+    if (!silent) showToast("Synced latest stall updates from Supabase!");
+  } catch {
+    setSyncBadge("error", "Supabase Error (Local Backup)");
+    if (!silent) showToast("Could not reach Supabase. Saved locally.");
+  }
+}
+
+async function pushStallToRemote(stall, options = {}) {
+  if (syncCfg.mode === "supabase") {
+    return pushStallToSupabase(stall, options);
+  }
+  const { forceUnlock = false, wasChecked = false } = options;
+  const endpoint = getActiveEndpoint();
+  if (!endpoint) return { ok: true, local: true };
+
+  try {
+    // Use text/plain for Google Apps Script to avoid CORS preflight failures
+    const isAppsScript = syncCfg.mode === "apps_script";
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": isAppsScript ? "text/plain;charset=utf-8" : "application/json"
+      },
+      body: JSON.stringify({
+        action: "upsert",
+        forceUnlock,
+        wasChecked,
+        stall
+      })
+    });
+    const data = await res.json();
+    if (data && data.conflict && data.stall) {
+      stalls[stall.stallNumber] = { ...createEmptyStall(stall.stallNumber), ...data.stall };
+      saveLocalStalls();
+      rerenderCard(stall.stallNumber);
+      showToast(`Stall #${stall.stallNumber} was already checked by ${data.stall.attendedBy || "a teammate"}!`);
+      return { ok: false, conflict: true };
+    }
+    if (data && data.stall) {
+      stalls[stall.stallNumber] = { ...createEmptyStall(stall.stallNumber), ...data.stall };
+      saveLocalStalls();
+    }
+    setSyncBadge("online", syncCfg.mode === "apps_script" ? "Google Sheet Live" : "Team Server Live");
+    return { ok: true };
+  } catch {
+    setSyncBadge("error", "Sync Offline (Saved Locally)");
+    return { ok: false };
+  }
+}
+
+async function pullFromRemote(silent = true) {
+  if (syncCfg.mode === "supabase") {
+    return pullFromSupabase(silent);
+  }
+  const endpoint = getActiveEndpoint();
+  if (!endpoint) return;
+
+  try {
+    const res = await fetch(endpoint, { cache: "no-store" });
+    if (!res.ok) throw new Error("Sync fetch failed");
+    const data = await res.json();
+    const remoteMap = data.stalls || data;
+    const changedStalls = [];
+    const activeEl = document.activeElement;
+    const activeCard = activeEl ? activeEl.closest(".stall-card") : null;
+    const activeStallNum = activeCard ? Number(activeCard.dataset.stall) : null;
+
+    for (let i = 1; i <= TOTAL_STALLS; i++) {
+      const remote = remoteMap[i] || remoteMap[String(i)];
+      if (!remote) continue;
+      if (editingStalls.has(i)) continue;
+      if (i === activeStallNum && !remote.checked) continue;
+
+      const local = stalls[i];
+      const remoteTime = remote.updatedAt || "";
+      const localTime = local.updatedAt || "";
+
+      if (remoteTime && remoteTime !== localTime) {
+        stalls[i] = { ...createEmptyStall(i), ...remote, stallNumber: i };
+        changedStalls.push(i);
+      }
+    }
+
+    if (changedStalls.length > 0) {
+      saveLocalStalls();
+      if (changedStalls.length > 20) {
+        renderAllStalls();
+      } else {
+        changedStalls.forEach((num) => rerenderCard(num));
+      }
+    }
+    setSyncBadge("online", syncCfg.mode === "apps_script" ? "Google Sheet Live" : "Team Server Live");
+    if (!silent) showToast("Synced latest stall updates from team!");
+  } catch {
+    if (syncCfg.mode === "auto") {
+      // No local python/node server running; stay cleanly in local mode
+      syncCfg.mode = "local";
+      setSyncBadge("local", "Local Only");
+    } else {
+      setSyncBadge("error", "Sync Error (Local Backup)");
+      if (!silent) showToast("Could not reach sync server. Saved locally.");
+    }
+  }
+}
+
+function getActiveEndpoint() {
+  if (syncCfg.mode === "supabase") return syncCfg.supabaseUrl || null;
+  if (syncCfg.mode === "apps_script" && syncCfg.url) return syncCfg.url;
+  if (syncCfg.mode === "server" || syncCfg.mode === "auto") return "/api/stalls";
+  return null;
+}
+
+function setSyncBadge(state, label) {
+  syncDot.className = "status-dot";
+  if (state === "online") syncDot.classList.add("online");
+  if (state === "error") syncDot.classList.add("error");
+  syncStatusText.textContent = label;
+  syncBanner.classList.toggle("hidden", state === "online");
+}
+
+function startPolling() {
+  clearInterval(pollTimer);
+  if (!getActiveEndpoint()) return;
+  pollTimer = setInterval(() => pullFromRemote(true), POLL_INTERVAL_MS);
+}
+
+async function commitStall(num, markChecked, forceUnlock = false) {
+  const stall = stalls[num];
+  const wasChecked = Boolean(stall.checked);
+  stall.checked = markChecked;
+  stall.attendedBy = markChecked ? getScoutName() : "";
+  stall.updatedAt = new Date().toISOString();
+
+  saveLocalStalls();
+  rerenderCard(num);
+
+  const result = await pushStallToRemote(stall, { forceUnlock, wasChecked });
+  if (result.ok && markChecked) {
+    showToast(`Stall #${num} checked & saved!`);
+  }
+}
+
+// Delegated input handling on stall cards
+stallsGrid.addEventListener("input", (e) => {
+  const card = e.target.closest(".stall-card");
+  if (!card) return;
+  const num = Number(card.dataset.stall);
+  const field = e.target.dataset.field;
+  if (!field) return;
+
+  stalls[num][field] = e.target.value;
+  saveLocalStalls();
+});
+
+stallsGrid.addEventListener("click", async (e) => {
+  const target = e.target.closest("[data-action]");
+  if (!target) return;
+  const card = target.closest(".stall-card");
+  if (!card) return;
+  const num = Number(card.dataset.stall);
+  const action = target.dataset.action;
+  const stall = stalls[num];
+
+  if (action === "select-req") {
+    const req = target.dataset.req;
+    stall.requirement = stall.requirement === req ? "" : req;
+    saveLocalStalls();
+    rerenderCard(num);
+    return;
+  }
+
+  if (action === "toggle-check") {
+    if (!stall.checked) {
+      await commitStall(num, true);
+    }
+    return;
+  }
+
+  if (action === "save-check") {
+    await commitStall(num, true);
+    return;
+  }
+
+  if (action === "edit") {
+    editingStalls.add(num);
+    rerenderCard(num);
+    return;
+  }
+
+  if (action === "done-edit") {
+    editingStalls.delete(num);
+    await commitStall(num, true);
+    return;
+  }
+
+  if (action === "uncheck") {
+    const ok = window.confirm(`Uncheck Stall #${num}? Only do this if it was checked by mistake.`);
+    if (!ok) return;
+    editingStalls.delete(num);
+    await commitStall(num, false, true);
+    showToast(`Stall #${num} unchecked.`);
+  }
+});
+
+// Toolbar events
+document.querySelectorAll(".filter-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".filter-tab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    activeFilter = tab.dataset.filter;
+    renderAllStalls();
+  });
+});
+
+searchInput.addEventListener("input", () => {
+  searchQuery = searchInput.value.trim();
+  renderAllStalls();
+});
+
+function jumpToStall() {
+  const num = Number(jumpInput.value);
+  if (!Number.isInteger(num) || num < 1 || num > TOTAL_STALLS) {
+    showToast("Enter a stall number between 1 and 200.");
+    return;
+  }
+  activeFilter = "all";
+  searchQuery = "";
+  searchInput.value = "";
+  document.querySelectorAll(".filter-tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.filter === "all");
+  });
+  renderAllStalls();
+
+  const card = document.getElementById(`stall-${num}`);
+  if (card) {
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.add("highlight");
+    setTimeout(() => card.classList.remove("highlight"), 2200);
+  }
+}
+
+jumpBtn.addEventListener("click", jumpToStall);
+jumpInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") jumpToStall();
+});
+
+// Scout name persistence
+scoutNameInput.value = localStorage.getItem(SCOUT_NAME_KEY) || "";
+scoutNameInput.addEventListener("input", () => {
+  localStorage.setItem(SCOUT_NAME_KEY, scoutNameInput.value);
+});
+
+// CSV Export
+exportCsvBtn.addEventListener("click", () => {
+  const headers = [
+    "Stall Number",
+    "Visited",
+    "Shop Name",
+    "Seller Name",
+    "Mobile Number",
+    "Email",
+    "Requirement",
+    "Notes",
+    "Attended By",
+    "Updated At"
+  ];
+
+  const rows = [headers.join(",")];
+  for (let i = 1; i <= TOTAL_STALLS; i++) {
+    const s = stalls[i];
+    if (!s.checked && !s.shopName && !s.sellerName && !s.mobile && !s.notes) continue;
+    const cols = [
+      s.stallNumber,
+      s.checked ? "Yes" : "No",
+      s.shopName,
+      s.sellerName,
+      s.mobile,
+      s.email,
+      s.requirement,
+      s.notes,
+      s.attendedBy,
+      s.updatedAt
+    ].map((val) => `"${String(val || "").replace(/"/g, '""')}"`);
+    rows.push(cols.join(","));
+  }
+
+  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `au-grounds-organic-stalls-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("CSV downloaded!");
+});
+
+// Sync Modal logic
+function updateSyncModalFields() {
+  const mode = syncModeSelect.value;
+  supabaseFieldsWrap.classList.toggle("hidden", mode !== "supabase");
+  syncUrlWrap.classList.toggle("hidden", mode !== "apps_script");
+}
+
+function openSyncModal() {
+  syncModeSelect.value = syncCfg.mode === "auto" ? "server" : syncCfg.mode;
+  supabaseUrlInput.value = syncCfg.supabaseUrl || "";
+  supabaseKeyInput.value = syncCfg.supabaseAnonKey || "";
+  syncUrlInput.value = syncCfg.url || "";
+  updateSyncModalFields();
+  syncModal.classList.remove("hidden");
+}
+
+syncModeSelect.addEventListener("change", updateSyncModalFields);
+
+syncStatusBtn.addEventListener("click", openSyncModal);
+openSyncFromBanner.addEventListener("click", openSyncModal);
+closeSyncModal.addEventListener("click", () => syncModal.classList.add("hidden"));
+syncModal.addEventListener("click", (e) => {
+  if (e.target === syncModal) syncModal.classList.add("hidden");
+});
+
+saveSyncBtn.addEventListener("click", async () => {
+  const mode = syncModeSelect.value;
+  const supabaseUrl = supabaseUrlInput.value.trim().replace(/\/+$/, "");
+  const supabaseAnonKey = supabaseKeyInput.value.trim();
+  const url = syncUrlInput.value.trim();
+
+  if (mode === "supabase" && (!supabaseUrl.startsWith("https://") || !supabaseAnonKey)) {
+    showToast("Please enter both your Supabase Project URL and Anon Key.");
+    return;
+  }
+  if (mode === "apps_script" && !url.startsWith("https://script.google.com/")) {
+    showToast("Please paste a valid Google Apps Script Web App URL.");
+    return;
+  }
+
+  stopSupabaseRealtime();
+  saveSyncConfig({ mode, url, supabaseUrl, supabaseAnonKey });
+  syncModal.classList.add("hidden");
+
+  if (mode === "local") {
+    clearInterval(pollTimer);
+    setSyncBadge("local", "Local Only");
+    showToast("Switched to local browser storage.");
+  } else {
+    await pullFromRemote(false);
+    if (mode === "supabase") startSupabaseRealtime();
+    startPolling();
+  }
+});
+
+refreshNowBtn.addEventListener("click", () => pullFromRemote(false));
+
+// Initialize
+async function initApp() {
+  renderAllStalls();
+
+  // Auto-discover Supabase env vars from Vercel (/api/config) when available
+  if (window.location.protocol.startsWith("http") && syncCfg.mode !== "apps_script") {
+    try {
+      const res = await fetch("/api/config", { cache: "no-store" });
+      if (res.ok) {
+        const remoteCfg = await res.json();
+        if (remoteCfg.supabaseUrl && remoteCfg.supabaseAnonKey) {
+          syncCfg = {
+            ...syncCfg,
+            mode: "supabase",
+            supabaseUrl: remoteCfg.supabaseUrl.replace(/\/+$/, ""),
+            supabaseAnonKey: remoteCfg.supabaseAnonKey
+          };
+        }
+      }
+    } catch {
+      // Ignore if /api/config is not hosted
+    }
+  }
+
+  if (syncCfg.mode === "local") {
+    setSyncBadge("local", "Local Only");
+    return;
+  }
+
+  await pullFromRemote(true);
+  if (syncCfg.mode === "supabase") {
+    startSupabaseRealtime();
+  }
+  startPolling();
+}
+
+initApp();
