@@ -384,11 +384,16 @@ function supabaseRowToStall(row) {
 }
 
 function getSupabaseHeaders() {
-  return {
+  const key = syncCfg.supabaseAnonKey || "";
+  const headers = {
     "Content-Type": "application/json",
-    apikey: syncCfg.supabaseAnonKey,
-    Authorization: `Bearer ${syncCfg.supabaseAnonKey}`
+    apikey: key
   };
+  // Legacy anon keys are JWTs; sb_publishable_ keys must only be sent in the apikey header
+  if (key.startsWith("eyJ")) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
 }
 
 function stopSupabaseRealtime() {
