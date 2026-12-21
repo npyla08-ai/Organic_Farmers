@@ -13,10 +13,12 @@
  */
 
 const SHEET_NAME = "Stalls";
-const TOTAL_STALLS = 200;
+const DEFAULT_TOTAL_STALLS = 200;
+const MAX_STALLS = 2000;
 const HEADERS = [
   "Stall Number",
   "Checked",
+  "Status",
   "Shop Name",
   "Seller Name",
   "Mobile",
@@ -36,10 +38,10 @@ function getOrInitSheet() {
   if (sheet.getLastRow() < 1) {
     sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     const rows = [];
-    for (let i = 1; i <= TOTAL_STALLS; i++) {
-      rows.push([i, false, "", "", "", "", "", "", "", ""]);
+    for (let i = 1; i <= DEFAULT_TOTAL_STALLS; i++) {
+      rows.push([i, false, "", "", "", "", "", "", "", "", ""]);
     }
-    sheet.getRange(2, 1, TOTAL_STALLS, HEADERS.length).setValues(rows);
+    sheet.getRange(2, 1, DEFAULT_TOTAL_STALLS, HEADERS.length).setValues(rows);
     sheet.setFrozenRows(1);
   }
   return sheet;
@@ -49,14 +51,15 @@ function rowToStall(row) {
   return {
     stallNumber: Number(row[0]),
     checked: row[1] === true || row[1] === "TRUE" || row[1] === "Yes",
-    shopName: String(row[2] || ""),
-    sellerName: String(row[3] || ""),
-    mobile: String(row[4] || ""),
-    email: String(row[5] || ""),
-    requirement: String(row[6] || ""),
-    notes: String(row[7] || ""),
-    attendedBy: String(row[8] || ""),
-    updatedAt: String(row[9] || "")
+    status: String(row[2] || ""),
+    shopName: String(row[3] || ""),
+    sellerName: String(row[4] || ""),
+    mobile: String(row[5] || ""),
+    email: String(row[6] || ""),
+    requirement: String(row[7] || ""),
+    notes: String(row[8] || ""),
+    attendedBy: String(row[9] || ""),
+    updatedAt: String(row[10] || "")
   };
 }
 
@@ -68,11 +71,13 @@ function jsonResponse(obj) {
 
 function doGet() {
   const sheet = getOrInitSheet();
-  const values = sheet.getRange(2, 1, TOTAL_STALLS, HEADERS.length).getValues();
+  const lastRow = sheet.getLastRow();
+  const count = Math.max(0, lastRow - 1);
+  const values = count > 0 ? sheet.getRange(2, 1, count, HEADERS.length).getValues() : [];
   const stalls = {};
   for (let i = 0; i < values.length; i++) {
     const stall = rowToStall(values[i]);
-    if (stall.stallNumber >= 1 && stall.stallNumber <= TOTAL_STALLS) {
+    if (stall.stallNumber >= 1 && stall.stallNumber <= MAX_STALLS) {
       stalls[stall.stallNumber] = stall;
     }
   }
@@ -88,12 +93,20 @@ function doPost(e) {
     const incoming = payload.stall || {};
     const num = Number(incoming.stallNumber);
 
-    if (!num || num < 1 || num > TOTAL_STALLS) {
+    if (!num || num < 1 || num > MAX_STALLS) {
       return jsonResponse({ ok: false, error: "Invalid stall number" });
     }
 
     const sheet = getOrInitSheet();
     const rowIndex = num + 1;
+    if (rowIndex > sheet.getLastRow()) {
+      const startNum = sheet.getLastRow();
+      const extraRows = [];
+      for (let n = startNum; n <= num; n++) {
+        extraRows.push([n, false, "", "", "", "", "", "", "", "", ""]);
+      }
+      sheet.getRange(startNum + 1, 1, extraRows.length, HEADERS.length).setValues(extraRows);
+    }
     const currentRow = sheet.getRange(rowIndex, 1, 1, HEADERS.length).getValues()[0];
     const existing = rowToStall(currentRow);
 
@@ -110,6 +123,7 @@ function doPost(e) {
     const updated = {
       stallNumber: num,
       checked: Boolean(incoming.checked),
+      status: String(incoming.status || ""),
       shopName: String(incoming.shopName || ""),
       sellerName: String(incoming.sellerName || ""),
       mobile: String(incoming.mobile || ""),
@@ -123,6 +137,7 @@ function doPost(e) {
     sheet.getRange(rowIndex, 1, 1, HEADERS.length).setValues([[
       updated.stallNumber,
       updated.checked,
+      updated.status,
       updated.shopName,
       updated.sellerName,
       updated.mobile,

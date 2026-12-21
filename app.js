@@ -1,5 +1,7 @@
-const TOTAL_STALLS = 200;
+const DEFAULT_TOTAL_STALLS = 200;
+const MAX_STALLS = 2000;
 const STORAGE_KEY = "au_organic_stalls_v1";
+const TOTAL_STALLS_KEY = "au_organic_total_stalls_v1";
 const SCOUT_NAME_KEY = "au_organic_scout_name";
 const SYNC_CFG_KEY = "au_organic_sync_cfg";
 const POLL_INTERVAL_MS = 6000;
@@ -10,6 +12,13 @@ const REQUIREMENTS = [
   { id: "both", label: "Both" }
 ];
 
+const OUTCOMES = [
+  { id: "agreed", label: "✓ Agreed", shortLabel: "Agreed" },
+  { id: "reach_later", label: "⏰ Reach Later", shortLabel: "Reach Later" },
+  { id: "not_needed", label: "✕ Not Needed", shortLabel: "Not Needed" }
+];
+
+let totalStalls = loadTotalStalls();
 let stalls = loadLocalStalls();
 let activeFilter = "all";
 let searchQuery = "";
@@ -26,6 +35,14 @@ const scoutNameInput = document.getElementById("scoutNameInput");
 const jumpInput = document.getElementById("jumpInput");
 const jumpBtn = document.getElementById("jumpBtn");
 const searchInput = document.getElementById("searchInput");
+const totalStallsDisplay = document.getElementById("totalStallsDisplay");
+const bottomTotalStalls = document.getElementById("bottomTotalStalls");
+const tabAllLabel = document.getElementById("tabAllLabel");
+const addOneStallBtn = document.getElementById("addOneStallBtn");
+const addFiveStallsBtn = document.getElementById("addFiveStallsBtn");
+const addTenStallsBtn = document.getElementById("addTenStallsBtn");
+const bottomAddOneBtn = document.getElementById("bottomAddOneBtn");
+const bottomAddTenBtn = document.getElementById("bottomAddTenBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
 const syncBanner = document.getElementById("syncBanner");
 const syncBannerText = document.getElementById("syncBannerText");
@@ -46,6 +63,26 @@ const copyShareLinkBtn = document.getElementById("copyShareLinkBtn");
 const saveSyncBtn = document.getElementById("saveSyncBtn");
 const refreshNowBtn = document.getElementById("refreshNowBtn");
 
+function loadTotalStalls() {
+  try {
+    const saved = Number(localStorage.getItem(TOTAL_STALLS_KEY));
+    if (Number.isInteger(saved) && saved >= DEFAULT_TOTAL_STALLS && saved <= MAX_STALLS) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return DEFAULT_TOTAL_STALLS;
+}
+
+function saveTotalStalls() {
+  try {
+    localStorage.setItem(TOTAL_STALLS_KEY, String(totalStalls));
+  } catch {
+    // Ignore storage error
+  }
+}
+
 function createEmptyStall(num) {
   return {
     stallNumber: num,
@@ -56,27 +93,44 @@ function createEmptyStall(num) {
     email: "",
     notes: "",
     requirement: "",
+    status: "",
     attendedBy: "",
     updatedAt: ""
   };
 }
 
+function ensureStallsUpTo(count) {
+  const capped = Math.min(MAX_STALLS, Math.max(DEFAULT_TOTAL_STALLS, count));
+  if (capped > totalStalls) {
+    totalStalls = capped;
+    saveTotalStalls();
+  }
+  for (let i = 1; i <= totalStalls; i++) {
+    if (!stalls[i]) {
+      stalls[i] = createEmptyStall(i);
+    }
+  }
+}
+
 function loadLocalStalls() {
   const base = {};
-  for (let i = 1; i <= TOTAL_STALLS; i++) {
-    base[i] = createEmptyStall(i);
-  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw);
-    for (let i = 1; i <= TOTAL_STALLS; i++) {
-      if (parsed[i]) {
-        base[i] = { ...base[i], ...parsed[i], stallNumber: i };
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      for (const key of Object.keys(parsed)) {
+        const num = Number(key);
+        if (Number.isInteger(num) && num >= 1 && num <= MAX_STALLS && parsed[key]) {
+          if (num > totalStalls) totalStalls = num;
+          base[num] = { ...createEmptyStall(num), ...parsed[key], stallNumber: num };
+        }
       }
     }
   } catch {
     // Ignore corrupted storage
+  }
+  for (let i = 1; i <= totalStalls; i++) {
+    if (!base[i]) base[i] = createEmptyStall(i);
   }
   return base;
 }
@@ -153,6 +207,9 @@ function getScoutName() {
 function matchesFilter(stall) {
   if (activeFilter === "unvisited" && stall.checked) return false;
   if (activeFilter === "visited" && !stall.checked) return false;
+  if (activeFilter === "agreed" && stall.status !== "agreed") return false;
+  if (activeFilter === "reach_later" && stall.status !== "reach_later") return false;
+  if (activeFilter === "not_needed" && stall.status !== "not_needed") return false;
   if (activeFilter === "web" && stall.requirement !== "web") return false;
   if (activeFilter === "marketing" && stall.requirement !== "marketing") return false;
   if (activeFilter === "both" && stall.requirement !== "both") return false;
@@ -173,35 +230,64 @@ function matchesFilter(stall) {
 
 function updateStats() {
   let visited = 0;
+  let agreed = 0;
+  let later = 0;
+  let notNeeded = 0;
   let web = 0;
   let mkt = 0;
   let both = 0;
 
-  for (let i = 1; i <= TOTAL_STALLS; i++) {
+  for (let i = 1; i <= totalStalls; i++) {
     const s = stalls[i];
+    if (!s) continue;
     if (s.checked) visited++;
+    if (s.status === "agreed") agreed++;
+    if (s.status === "reach_later") later++;
+    if (s.status === "not_needed") notNeeded++;
     if (s.requirement === "web") web++;
     if (s.requirement === "marketing") mkt++;
     if (s.requirement === "both") both++;
   }
 
-  const pct = Math.round((visited / TOTAL_STALLS) * 100);
-  document.getElementById("progressLabel").innerHTML = `<strong>${visited}</strong> / ${TOTAL_STALLS} stalls visited`;
+  const pct = totalStalls > 0 ? Math.round((visited / totalStalls) * 100) : 0;
+  document.getElementById("progressLabel").innerHTML = `<strong>${visited}</strong> / ${totalStalls} stalls visited`;
   document.getElementById("progressPercent").textContent = `${pct}%`;
   document.getElementById("progressFill").style.width = `${pct}%`;
-  document.getElementById("progressBar").setAttribute("aria-valuenow", String(visited));
+  const progressBar = document.getElementById("progressBar");
+  progressBar.setAttribute("aria-valuemax", String(totalStalls));
+  progressBar.setAttribute("aria-valuenow", String(visited));
 
+  document.getElementById("countAgreed").textContent = String(agreed);
+  document.getElementById("countLater").textContent = String(later);
+  document.getElementById("countNotNeeded").textContent = String(notNeeded);
+  document.getElementById("countRemaining").textContent = String(totalStalls - visited);
   document.getElementById("countWeb").textContent = String(web);
   document.getElementById("countMkt").textContent = String(mkt);
   document.getElementById("countBoth").textContent = String(both);
-  document.getElementById("countRemaining").textContent = String(TOTAL_STALLS - visited);
+
+  if (totalStallsDisplay) totalStallsDisplay.textContent = String(totalStalls);
+  if (bottomTotalStalls) bottomTotalStalls.textContent = String(totalStalls);
+  if (tabAllLabel) tabAllLabel.textContent = `All (${totalStalls})`;
+  if (jumpInput) {
+    jumpInput.max = String(totalStalls);
+    jumpInput.placeholder = `1–${totalStalls}`;
+  }
+}
+
+function getCardClassName(stall) {
+  const classes = ["stall-card"];
+  if (stall.checked) classes.push("is-checked");
+  if (stall.status) classes.push(`status-${stall.status}`);
+  return classes.join(" ");
 }
 
 function buildStallCardHtml(stall) {
   const locked = stall.checked && !editingStalls.has(stall.stallNumber);
-  const statusText = stall.checked
+  const outcomeObj = OUTCOMES.find((o) => o.id === stall.status);
+  const visitText = stall.checked
     ? `Visited${stall.attendedBy ? ` by ${escapeHtml(stall.attendedBy)}` : ""}`
     : "Pending visit";
+  const statusText = outcomeObj ? `${outcomeObj.shortLabel} · ${visitText}` : visitText;
 
   const reqButtonsHtml = REQUIREMENTS.map((req) => {
     const selected = stall.requirement === req.id ? "selected" : "";
@@ -213,6 +299,19 @@ function buildStallCardHtml(stall) {
         data-req="${req.id}"
         ${locked ? "disabled" : ""}
       >${req.label}</button>
+    `;
+  }).join("");
+
+  const outcomeButtonsHtml = OUTCOMES.map((out) => {
+    const selected = stall.status === out.id ? "selected" : "";
+    return `
+      <button
+        type="button"
+        class="outcome-btn ${selected}"
+        data-action="select-status"
+        data-status="${out.id}"
+        ${locked ? "disabled" : ""}
+      >${out.label}</button>
     `;
   }).join("");
 
@@ -313,6 +412,13 @@ function buildStallCardHtml(stall) {
           </div>
         </div>
 
+        <div class="req-section">
+          <div class="req-title">Stall Response (Color Status)</div>
+          <div class="status-options">
+            ${outcomeButtonsHtml}
+          </div>
+        </div>
+
         <div class="card-footer">
           <button
             type="button"
@@ -336,10 +442,11 @@ function buildStallCardHtml(stall) {
 }
 
 function renderAllStalls() {
+  ensureStallsUpTo(totalStalls);
   const fragment = document.createDocumentFragment();
   let visibleCount = 0;
 
-  for (let i = 1; i <= TOTAL_STALLS; i++) {
+  for (let i = 1; i <= totalStalls; i++) {
     const stall = stalls[i];
     if (!matchesFilter(stall)) continue;
     visibleCount++;
@@ -347,7 +454,7 @@ function renderAllStalls() {
     const card = document.createElement("article");
     card.id = `stall-${i}`;
     card.dataset.stall = String(i);
-    card.className = `stall-card${stall.checked ? " is-checked" : ""}`;
+    card.className = getCardClassName(stall);
     card.innerHTML = buildStallCardHtml(stall);
     fragment.appendChild(card);
   }
@@ -359,6 +466,7 @@ function renderAllStalls() {
 }
 
 function rerenderCard(num) {
+  ensureStallsUpTo(num);
   const existing = document.getElementById(`stall-${num}`);
   const stall = stalls[num];
   if (!existing) {
@@ -371,7 +479,7 @@ function rerenderCard(num) {
     updateStats();
     return;
   }
-  existing.className = `stall-card${stall.checked ? " is-checked" : ""}`;
+  existing.className = getCardClassName(stall);
   existing.innerHTML = buildStallCardHtml(stall);
   updateStats();
 }
@@ -393,6 +501,7 @@ function supabaseRowToStall(row) {
     email: row.email || "",
     notes: row.notes || "",
     requirement: row.requirement || "",
+    status: row.status || "",
     attendedBy: row.attended_by || "",
     updatedAt: row.updated_at || ""
   };
@@ -441,7 +550,8 @@ function startSupabaseRealtime() {
         if (!payload.new) return;
         const incoming = supabaseRowToStall(payload.new);
         const num = incoming.stallNumber;
-        if (!num || num < 1 || num > TOTAL_STALLS) return;
+        if (!num || num < 1 || num > MAX_STALLS) return;
+        ensureStallsUpTo(num);
         if (editingStalls.has(num)) return;
 
         const activeEl = document.activeElement;
@@ -480,6 +590,7 @@ async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = fa
         p_email: stall.email || "",
         p_notes: stall.notes || "",
         p_requirement: stall.requirement || "",
+        p_status: stall.status || "",
         p_attended_by: stall.attendedBy || "",
         p_was_checked: Boolean(wasChecked),
         p_force_unlock: Boolean(forceUnlock)
@@ -528,7 +639,8 @@ async function pullFromSupabase(silent = true) {
     for (const row of rows) {
       const remote = supabaseRowToStall(row);
       const i = remote.stallNumber;
-      if (i < 1 || i > TOTAL_STALLS) continue;
+      if (i < 1 || i > MAX_STALLS) continue;
+      ensureStallsUpTo(i);
       if (editingStalls.has(i)) continue;
       if (i === activeStallNum && !remote.checked) continue;
 
@@ -614,7 +726,13 @@ async function pullFromRemote(silent = true) {
     const activeCard = activeEl ? activeEl.closest(".stall-card") : null;
     const activeStallNum = activeCard ? Number(activeCard.dataset.stall) : null;
 
-    for (let i = 1; i <= TOTAL_STALLS; i++) {
+    const remoteMax = Math.max(
+      totalStalls,
+      ...Object.keys(remoteMap).map((k) => Number(k)).filter((n) => Number.isInteger(n) && n <= MAX_STALLS)
+    );
+    ensureStallsUpTo(remoteMax);
+
+    for (let i = 1; i <= totalStalls; i++) {
       const remote = remoteMap[i] || remoteMap[String(i)];
       if (!remote) continue;
       if (editingStalls.has(i)) continue;
@@ -719,6 +837,20 @@ stallsGrid.addEventListener("click", async (e) => {
   if (action === "select-req") {
     const req = target.dataset.req;
     stall.requirement = stall.requirement === req ? "" : req;
+    if (req === "none" && stall.requirement === "none" && !stall.status) {
+      stall.status = "not_needed";
+    }
+    saveLocalStalls();
+    rerenderCard(num);
+    return;
+  }
+
+  if (action === "select-status") {
+    const nextStatus = target.dataset.status;
+    stall.status = stall.status === nextStatus ? "" : nextStatus;
+    if (stall.status === "not_needed" && !stall.requirement) {
+      stall.requirement = "none";
+    }
     saveLocalStalls();
     rerenderCard(num);
     return;
@@ -772,10 +904,36 @@ searchInput.addEventListener("input", () => {
   renderAllStalls();
 });
 
+function addMoreStalls(delta, scrollToNew = false) {
+  const prevTotal = totalStalls;
+  const nextTotal = Math.min(MAX_STALLS, prevTotal + delta);
+  if (nextTotal === prevTotal) {
+    showToast(`Maximum limit of ${MAX_STALLS} stalls reached.`);
+    return;
+  }
+  ensureStallsUpTo(nextTotal);
+  renderAllStalls();
+  showToast(`Added stalls #${prevTotal + 1}–#${nextTotal} (Total: ${totalStalls})`);
+  if (scrollToNew) {
+    const firstNew = document.getElementById(`stall-${prevTotal + 1}`);
+    if (firstNew) {
+      firstNew.scrollIntoView({ behavior: "smooth", block: "center" });
+      firstNew.classList.add("highlight");
+      setTimeout(() => firstNew.classList.remove("highlight"), 2200);
+    }
+  }
+}
+
+addOneStallBtn.addEventListener("click", () => addMoreStalls(1, true));
+addFiveStallsBtn.addEventListener("click", () => addMoreStalls(5, true));
+addTenStallsBtn.addEventListener("click", () => addMoreStalls(10, true));
+bottomAddOneBtn.addEventListener("click", () => addMoreStalls(1, true));
+bottomAddTenBtn.addEventListener("click", () => addMoreStalls(10, true));
+
 function jumpToStall() {
   const num = Number(jumpInput.value);
-  if (!Number.isInteger(num) || num < 1 || num > TOTAL_STALLS) {
-    showToast("Enter a stall number between 1 and 200.");
+  if (!Number.isInteger(num) || num < 1 || num > totalStalls) {
+    showToast(`Enter a stall number between 1 and ${totalStalls}.`);
     return;
   }
   activeFilter = "all";
@@ -810,6 +968,7 @@ exportCsvBtn.addEventListener("click", () => {
   const headers = [
     "Stall Number",
     "Visited",
+    "Status",
     "Shop Name",
     "Seller Name",
     "Mobile Number",
@@ -821,12 +980,13 @@ exportCsvBtn.addEventListener("click", () => {
   ];
 
   const rows = [headers.join(",")];
-  for (let i = 1; i <= TOTAL_STALLS; i++) {
+  for (let i = 1; i <= totalStalls; i++) {
     const s = stalls[i];
-    if (!s.checked && !s.shopName && !s.sellerName && !s.mobile && !s.notes) continue;
+    if (!s || (!s.checked && !s.status && !s.shopName && !s.sellerName && !s.mobile && !s.notes)) continue;
     const cols = [
       s.stallNumber,
       s.checked ? "Yes" : "No",
+      s.status,
       s.shopName,
       s.sellerName,
       s.mobile,

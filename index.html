@@ -38,10 +38,15 @@
       </div>
 
       <div class="kpi-row">
-        <div class="kpi-chip kpi-web">Web App: <strong id="countWeb">0</strong></div>
-        <div class="kpi-chip kpi-mkt">Marketing: <strong id="countMkt">0</strong></div>
-        <div class="kpi-chip kpi-both">Both: <strong id="countBoth">0</strong></div>
+        <div class="kpi-chip kpi-agreed">Agreed: <strong id="countAgreed">0</strong></div>
+        <div class="kpi-chip kpi-later">Reach Later: <strong id="countLater">0</strong></div>
+        <div class="kpi-chip kpi-not-needed">Not Needed: <strong id="countNotNeeded">0</strong></div>
         <div class="kpi-chip kpi-left">Remaining: <strong id="countRemaining">200</strong></div>
+      </div>
+      <div class="kpi-subrow">
+        <span>Web App: <strong id="countWeb">0</strong></span>
+        <span>Marketing: <strong id="countMkt">0</strong></span>
+        <span>Both: <strong id="countBoth">0</strong></span>
       </div>
     </div>
   </header>
@@ -56,10 +61,19 @@
       <label class="inline-field jump-field">
         <span>Jump to #</span>
         <div class="jump-group">
-          <input id="jumpInput" type="number" min="1" max="200" placeholder="1–200" inputmode="numeric" />
+          <input id="jumpInput" type="number" min="1" max="2000" placeholder="1–200" inputmode="numeric" />
           <button id="jumpBtn" type="button">Go</button>
         </div>
       </label>
+
+      <div class="inline-field stalls-count-field">
+        <span>Total Stalls (<strong id="totalStallsDisplay">200</strong>)</span>
+        <div class="add-stalls-group">
+          <button id="addOneStallBtn" type="button" title="Add 1 more stall">+1</button>
+          <button id="addFiveStallsBtn" type="button" title="Add 5 more stalls">+5</button>
+          <button id="addTenStallsBtn" type="button" title="Add 10 more stalls">+10</button>
+        </div>
+      </div>
 
       <label class="inline-field search-field">
         <span>Search</span>
@@ -68,9 +82,12 @@
     </div>
 
     <div class="filter-tabs" role="tablist" aria-label="Filter stalls">
-      <button class="filter-tab active" data-filter="all" type="button">All (200)</button>
+      <button class="filter-tab active" data-filter="all" id="tabAllLabel" type="button">All (200)</button>
       <button class="filter-tab" data-filter="unvisited" type="button">Unvisited</button>
       <button class="filter-tab" data-filter="visited" type="button">Checked</button>
+      <button class="filter-tab" data-filter="agreed" type="button">Agreed</button>
+      <button class="filter-tab" data-filter="reach_later" type="button">Reach Later</button>
+      <button class="filter-tab" data-filter="not_needed" type="button">Not Needed</button>
       <button class="filter-tab" data-filter="web" type="button">Web App</button>
       <button class="filter-tab" data-filter="marketing" type="button">Marketing</button>
       <button class="filter-tab" data-filter="both" type="button">Both</button>
@@ -90,6 +107,14 @@
     </div>
 
     <div id="stallsGrid" class="stalls-grid" aria-live="polite"></div>
+
+    <div class="bottom-add-bar">
+      <span>Need more stall numbers beyond <strong id="bottomTotalStalls">200</strong>?</span>
+      <div class="bottom-add-actions">
+        <button id="bottomAddOneBtn" class="btn-secondary" type="button">+ Add 1 Stall</button>
+        <button id="bottomAddTenBtn" class="btn-primary" type="button">+ Add 10 Stalls</button>
+      </div>
+    </div>
   </main>
 
   <!-- Team Sync Setup Modal -->

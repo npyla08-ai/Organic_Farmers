@@ -12,7 +12,8 @@ import socket
 import sys
 import threading
 
-TOTAL_STALLS = 200
+DEFAULT_TOTAL_STALLS = 200
+MAX_STALLS = 2000
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stalls-data.json")
 STATE_LOCK = threading.Lock()
 
@@ -27,22 +28,28 @@ def empty_stall(num: int) -> dict:
         "email": "",
         "notes": "",
         "requirement": "",
+        "status": "",
         "attendedBy": "",
         "updatedAt": "",
     }
 
 
 def load_stalls() -> dict:
-    base = {str(i): empty_stall(i) for i in range(1, TOTAL_STALLS + 1)}
+    base = {str(i): empty_stall(i) for i in range(1, DEFAULT_TOTAL_STALLS + 1)}
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
                 saved = json.load(f)
-            for i in range(1, TOTAL_STALLS + 1):
-                key = str(i)
-                if key in saved and isinstance(saved[key], dict):
-                    base[key].update(saved[key])
-                    base[key]["stallNumber"] = i
+            for key, val in saved.items():
+                try:
+                    num = int(key)
+                except ValueError:
+                    continue
+                if 1 <= num <= MAX_STALLS and isinstance(val, dict):
+                    stall = empty_stall(num)
+                    stall.update(val)
+                    stall["stallNumber"] = num
+                    base[str(num)] = stall
         except (OSError, json.JSONDecodeError):
             pass
     return base
@@ -104,13 +111,13 @@ class OrganicHandler(SimpleHTTPRequestHandler):
         except (TypeError, ValueError):
             num = 0
 
-        if num < 1 or num > TOTAL_STALLS:
-            self._send_json(400, {"ok": False, "error": "Invalid stallNumber (1-200)"})
+        if num < 1 or num > MAX_STALLS:
+            self._send_json(400, {"ok": False, "error": f"Invalid stallNumber (1-{MAX_STALLS})"})
             return
 
         key = str(num)
         with STATE_LOCK:
-            existing = STALLS_STATE[key]
+            existing = STALLS_STATE.get(key) or empty_stall(num)
             was_checked = bool(payload.get("wasChecked"))
             force_unlock = bool(payload.get("forceUnlock"))
 
@@ -127,6 +134,7 @@ class OrganicHandler(SimpleHTTPRequestHandler):
                 "email": str(incoming.get("email", "")),
                 "notes": str(incoming.get("notes", "")),
                 "requirement": str(incoming.get("requirement", "")),
+                "status": str(incoming.get("status", "")),
                 "attendedBy": str(incoming.get("attendedBy", "")),
                 "updatedAt": datetime.now(timezone.utc).isoformat(),
             }
