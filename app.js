@@ -646,6 +646,17 @@ function normalizeSupabaseUrl(url) {
     .replace(/\/+$/, "");
 }
 
+function isRemoteNewer(remoteUpdatedAt, localUpdatedAt) {
+  if (!remoteUpdatedAt) return false;
+  if (!localUpdatedAt) return true;
+  const rMs = Date.parse(remoteUpdatedAt);
+  const lMs = Date.parse(localUpdatedAt);
+  if (!Number.isNaN(rMs) && !Number.isNaN(lMs)) {
+    return rMs > lMs;
+  }
+  return remoteUpdatedAt > localUpdatedAt;
+}
+
 function parsePlatformsField(val) {
   if (Array.isArray(val)) return val.filter(Boolean);
   if (typeof val === "string" && val.trim()) {
@@ -727,8 +738,12 @@ function startSupabaseRealtime() {
         const activeNum = activeCard ? Number(activeCard.dataset.stall) : null;
         if (num === activeNum && !incoming.checked) return;
 
-        if (incoming.updatedAt !== stalls[num].updatedAt) {
-          stalls[num] = incoming;
+        if (
+          !stalls[num].pendingSync &&
+          (isRemoteNewer(incoming.updatedAt, stalls[num].updatedAt) ||
+            (incoming.checked && !stalls[num].checked && !stalls[num].deleted))
+        ) {
+          stalls[num] = { ...incoming, pendingSync: false };
           saveLocalStalls();
           rerenderCard(num);
         }
@@ -769,25 +784,33 @@ async function pushStallToSupabase(stall, { forceUnlock = false, wasChecked = fa
         p_force_unlock: Boolean(forceUnlock)
       })
     });
-    if (!res.ok) throw new Error("Supabase RPC error");
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      if (res.status === 404 || errText.includes("upsert_stall") || errText.includes("p_deleted")) {
+        showToast("Supabase schema needs update: run latest supabase-schema.sql in SQL Editor.");
+      }
+      throw new Error(`Supabase RPC error (${res.status})`);
+    }
     const data = await res.json();
 
     if (data && data.conflict && data.stall) {
       const serverStall = supabaseRowToStall(data.stall);
-      stalls[stall.stallNumber] = serverStall;
+      stalls[stall.stallNumber] = { ...serverStall, pendingSync: false };
       saveLocalStalls();
       rerenderCard(stall.stallNumber);
       showToast(`Stall #${stall.stallNumber} was already checked by ${serverStall.attendedBy || "a teammate"}!`);
       return { ok: false, conflict: true };
     }
     if (data && data.stall) {
-      stalls[stall.stallNumber] = supabaseRowToStall(data.stall);
+      stalls[stall.stallNumber] = { ...supabaseRowToStall(data.stall), pendingSync: false };
       saveLocalStalls();
       rerenderCard(stall.stallNumber);
     }
     setSyncBadge("online", "Supabase Live");
     return { ok: true };
   } catch {
+    stall.pendingSync = true;
+    saveLocalStalls();
     setSyncBadge("error", "Sync Offline (Saved Locally)");
     return { ok: false };
   }
@@ -809,6 +832,7 @@ async function pullFromSupabase(silent = true) {
     const activeCard = activeEl ? activeEl.closest(".stall-card") : null;
     const activeStallNum = activeCard ? Number(activeCard.dataset.stall) : null;
 
+    const pendingToPush = [];
     for (const row of rows) {
       const remote = supabaseRowToStall(row);
       const i = remote.stallNumber;
@@ -817,10 +841,26 @@ async function pullFromSupabase(silent = true) {
       if (editingStalls.has(i)) continue;
       if (i === activeStallNum && !remote.checked) continue;
 
-      if (remote.updatedAt && remote.updatedAt !== stalls[i].updatedAt) {
-        stalls[i] = remote;
+      const local = stalls[i];
+      if (local.pendingSync && !isRemoteNewer(remote.updatedAt, local.updatedAt)) {
+        pendingToPush.push(local);
+        continue;
+      }
+
+      if (
+        isRemoteNewer(remote.updatedAt, local.updatedAt) ||
+        (remote.checked && !local.checked && !local.deleted)
+      ) {
+        stalls[i] = { ...remote, pendingSync: false };
         changedStalls.push(i);
       }
+    }
+
+    for (const pending of pendingToPush) {
+      await pushStallToSupabase(pending, {
+        forceUnlock: Boolean(pending.deleted || !pending.checked),
+        wasChecked: Boolean(pending.checked)
+      });
     }
 
     if (changedStalls.length > 0) {
@@ -864,19 +904,21 @@ async function pushStallToRemote(stall, options = {}) {
     });
     const data = await res.json();
     if (data && data.conflict && data.stall) {
-      stalls[stall.stallNumber] = { ...createEmptyStall(stall.stallNumber), ...data.stall };
+      stalls[stall.stallNumber] = { ...createEmptyStall(stall.stallNumber), ...data.stall, pendingSync: false };
       saveLocalStalls();
       rerenderCard(stall.stallNumber);
       showToast(`Stall #${stall.stallNumber} was already checked by ${data.stall.attendedBy || "a teammate"}!`);
       return { ok: false, conflict: true };
     }
     if (data && data.stall) {
-      stalls[stall.stallNumber] = { ...createEmptyStall(stall.stallNumber), ...data.stall };
+      stalls[stall.stallNumber] = { ...createEmptyStall(stall.stallNumber), ...data.stall, pendingSync: false };
       saveLocalStalls();
     }
     setSyncBadge("online", syncCfg.mode === "apps_script" ? "Google Sheet Live" : "Team Server Live");
     return { ok: true };
   } catch {
+    stall.pendingSync = true;
+    saveLocalStalls();
     setSyncBadge("error", "Sync Offline (Saved Locally)");
     return { ok: false };
   }
@@ -905,6 +947,7 @@ async function pullFromRemote(silent = true) {
     );
     ensureStallsUpTo(remoteMax);
 
+    const pendingToPush = [];
     for (let i = 1; i <= totalStalls; i++) {
       const remote = remoteMap[i] || remoteMap[String(i)];
       if (!remote) continue;
@@ -915,10 +958,25 @@ async function pullFromRemote(silent = true) {
       const remoteTime = remote.updatedAt || "";
       const localTime = local.updatedAt || "";
 
-      if (remoteTime && remoteTime !== localTime) {
-        stalls[i] = { ...createEmptyStall(i), ...remote, stallNumber: i };
+      if (local.pendingSync && !isRemoteNewer(remoteTime, localTime)) {
+        pendingToPush.push(local);
+        continue;
+      }
+
+      if (
+        isRemoteNewer(remoteTime, localTime) ||
+        (remote.checked && !local.checked && !local.deleted)
+      ) {
+        stalls[i] = { ...createEmptyStall(i), ...remote, stallNumber: i, pendingSync: false };
         changedStalls.push(i);
       }
+    }
+
+    for (const pending of pendingToPush) {
+      await pushStallToRemote(pending, {
+        forceUnlock: Boolean(pending.deleted || !pending.checked),
+        wasChecked: Boolean(pending.checked)
+      });
     }
 
     if (changedStalls.length > 0) {
@@ -974,6 +1032,7 @@ async function commitStall(num, markChecked, forceUnlock = false) {
   const stall = stalls[num];
   const wasChecked = Boolean(stall.checked);
   stall.checked = markChecked;
+  stall.pendingSync = true;
   stall.attendedBy = markChecked ? getScoutName() : "";
   stall.updatedAt = new Date().toISOString();
 
@@ -981,6 +1040,10 @@ async function commitStall(num, markChecked, forceUnlock = false) {
   rerenderCard(num);
 
   const result = await pushStallToRemote(stall, { forceUnlock, wasChecked });
+  if (result.ok) {
+    stall.pendingSync = false;
+    saveLocalStalls();
+  }
   if (result.ok && markChecked) {
     showToast(`Stall #${num} checked & saved!`);
   }
@@ -1144,6 +1207,7 @@ stallsGrid.addEventListener("click", async (e) => {
     if (!ok) return;
     editingStalls.delete(num);
     stalls[num] = createEmptyStall(num);
+    stalls[num].pendingSync = true;
     stalls[num].updatedAt = new Date().toISOString();
     saveLocalStalls();
     rerenderCard(num);
@@ -1159,6 +1223,7 @@ stallsGrid.addEventListener("click", async (e) => {
     stalls[num] = {
       ...createEmptyStall(num),
       deleted: true,
+      pendingSync: true,
       updatedAt: new Date().toISOString()
     };
     saveLocalStalls();
@@ -1223,6 +1288,7 @@ if (restoreDeletedBtn) {
       stalls[num] = {
         ...createEmptyStall(num),
         deleted: false,
+        pendingSync: true,
         updatedAt: new Date().toISOString()
       };
     }
