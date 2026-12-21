@@ -22,6 +22,9 @@
           <span class="status-dot" id="syncDot"></span>
           <span id="syncStatusText">Local Only</span>
         </button>
+        <button id="openBinBtn" class="pill-btn" type="button" title="View deleted stalls">
+          🗑 Bin (<span id="binCountTop">0</span>)
+        </button>
         <button id="exportCsvBtn" class="pill-btn" type="button">⬇ Export CSV</button>
       </div>
     </div>
@@ -111,7 +114,7 @@
     <div class="bottom-add-bar">
       <span>Need more stall numbers beyond <strong id="bottomTotalStalls">200</strong>?</span>
       <div class="bottom-add-actions">
-        <button id="restoreDeletedBtn" class="btn-secondary hidden" type="button">Restore Deleted (0)</button>
+        <button id="openBinBottomBtn" class="btn-secondary hidden" type="button">🗑 Bin (0)</button>
         <button id="bottomAddOneBtn" class="btn-secondary" type="button">+ Add 1 Stall</button>
         <button id="bottomAddTenBtn" class="btn-primary" type="button">+ Add 10 Stalls</button>
       </div>
@@ -206,6 +209,24 @@
         <button id="closePhotoModal" class="icon-close" type="button" aria-label="Close">✕</button>
       </div>
       <img id="photoModalImg" class="photo-lightbox-img" alt="Captured stall preview" />
+    </div>
+  </div>
+
+  <!-- Deleted Stalls Bin Modal -->
+  <div id="binModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="binModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="binModalTitle">Deleted Stalls Bin</h2>
+        <button id="closeBinModal" class="icon-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="modal-intro">
+        Stalls you deleted are kept here. Click <strong>Restore</strong> to bring any stall back to the main list.
+      </p>
+      <div id="binList" class="bin-list"></div>
+      <div class="modal-footer">
+        <button id="closeBinFooterBtn" class="btn-secondary" type="button">Close</button>
+        <button id="restoreAllBinBtn" class="btn-primary hidden" type="button">Restore All</button>
+      </div>
     </div>
   </div>
 

@@ -50,7 +50,9 @@ const tabAllLabel = document.getElementById("tabAllLabel");
 const addOneStallBtn = document.getElementById("addOneStallBtn");
 const addFiveStallsBtn = document.getElementById("addFiveStallsBtn");
 const addTenStallsBtn = document.getElementById("addTenStallsBtn");
-const restoreDeletedBtn = document.getElementById("restoreDeletedBtn");
+const openBinBtn = document.getElementById("openBinBtn");
+const binCountTop = document.getElementById("binCountTop");
+const openBinBottomBtn = document.getElementById("openBinBottomBtn");
 const bottomAddOneBtn = document.getElementById("bottomAddOneBtn");
 const bottomAddTenBtn = document.getElementById("bottomAddTenBtn");
 const exportCsvBtn = document.getElementById("exportCsvBtn");
@@ -87,6 +89,12 @@ const photoModal = document.getElementById("photoModal");
 const photoModalTitle = document.getElementById("photoModalTitle");
 const photoModalImg = document.getElementById("photoModalImg");
 const closePhotoModal = document.getElementById("closePhotoModal");
+
+const binModal = document.getElementById("binModal");
+const binList = document.getElementById("binList");
+const closeBinModal = document.getElementById("closeBinModal");
+const closeBinFooterBtn = document.getElementById("closeBinFooterBtn");
+const restoreAllBinBtn = document.getElementById("restoreAllBinBtn");
 
 function loadTotalStalls() {
   try {
@@ -316,9 +324,13 @@ function updateStats() {
   if (totalStallsDisplay) totalStallsDisplay.textContent = String(activeTotal);
   if (bottomTotalStalls) bottomTotalStalls.textContent = String(totalStalls);
   if (tabAllLabel) tabAllLabel.textContent = `All (${activeTotal})`;
-  if (restoreDeletedBtn) {
-    restoreDeletedBtn.classList.toggle("hidden", deletedCount === 0);
-    restoreDeletedBtn.textContent = `Restore Deleted (${deletedCount})`;
+  if (binCountTop) binCountTop.textContent = String(deletedCount);
+  if (openBinBottomBtn) {
+    openBinBottomBtn.classList.toggle("hidden", deletedCount === 0);
+    openBinBottomBtn.textContent = `🗑 Open Bin (${deletedCount})`;
+  }
+  if (binModal && !binModal.classList.contains("hidden")) {
+    renderBinList();
   }
   if (jumpInput) {
     jumpInput.max = String(totalStalls);
@@ -1217,11 +1229,12 @@ stallsGrid.addEventListener("click", async (e) => {
   }
 
   if (action === "delete-stall") {
-    const ok = window.confirm(`Delete Stall #${num}? This removes Stall #${num} from the list.`);
+    const ok = window.confirm(`Move Stall #${num} to Bin? You can restore it anytime from Bin.`);
     if (!ok) return;
     editingStalls.delete(num);
     stalls[num] = {
-      ...createEmptyStall(num),
+      ...stalls[num],
+      checked: false,
       deleted: true,
       pendingSync: true,
       updatedAt: new Date().toISOString()
@@ -1229,7 +1242,7 @@ stallsGrid.addEventListener("click", async (e) => {
     saveLocalStalls();
     rerenderCard(num);
     await pushStallToRemote(stalls[num], { forceUnlock: true, wasChecked: false });
-    showToast(`Stall #${num} deleted.`);
+    showToast(`Stall #${num} moved to Bin.`);
   }
 });
 
@@ -1274,30 +1287,104 @@ addTenStallsBtn.addEventListener("click", () => addMoreStalls(10, true));
 bottomAddOneBtn.addEventListener("click", () => addMoreStalls(1, true));
 bottomAddTenBtn.addEventListener("click", () => addMoreStalls(10, true));
 
-if (restoreDeletedBtn) {
-  restoreDeletedBtn.addEventListener("click", async () => {
-    const deletedNums = [];
-    for (let i = 1; i <= totalStalls; i++) {
-      if (stalls[i] && stalls[i].deleted) deletedNums.push(i);
-    }
-    if (deletedNums.length === 0) return;
-    const ok = window.confirm(`Restore ${deletedNums.length} deleted stall(s) back to the list?`);
-    if (!ok) return;
+function getDeletedStallsList() {
+  const list = [];
+  for (let i = 1; i <= totalStalls; i++) {
+    if (stalls[i] && stalls[i].deleted) list.push(stalls[i]);
+  }
+  return list;
+}
 
-    for (const num of deletedNums) {
-      stalls[num] = {
-        ...createEmptyStall(num),
-        deleted: false,
-        pendingSync: true,
-        updatedAt: new Date().toISOString()
-      };
-    }
-    saveLocalStalls();
-    renderAllStalls();
-    for (const num of deletedNums) {
-      await pushStallToRemote(stalls[num], { forceUnlock: true, wasChecked: false });
-    }
-    showToast(`Restored ${deletedNums.length} stall(s).`);
+function renderBinList() {
+  const deletedList = getDeletedStallsList();
+  restoreAllBinBtn.classList.toggle("hidden", deletedList.length === 0);
+
+  if (deletedList.length === 0) {
+    binList.innerHTML = `<div class="bin-empty">Bin is empty. Deleted stalls will appear here.</div>`;
+    return;
+  }
+
+  binList.innerHTML = deletedList
+    .map((s) => {
+      const details = [s.shopName, s.sellerName, s.mobile].filter(Boolean).join(" · ");
+      return `
+        <div class="bin-item" data-stall="${s.stallNumber}">
+          <div class="bin-item-info">
+            <div class="bin-item-title">Stall #${s.stallNumber}</div>
+            <div class="bin-item-meta">${details ? escapeHtml(details) : "No details entered"}</div>
+          </div>
+          <button type="button" class="btn-primary" data-action="restore-one" data-stall="${s.stallNumber}">
+            Restore
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function openBinModal() {
+  renderBinList();
+  binModal.classList.remove("hidden");
+}
+
+function closeBinDialog() {
+  binModal.classList.add("hidden");
+}
+
+async function restoreSingleStall(num) {
+  if (!stalls[num]) return;
+  stalls[num] = {
+    ...stalls[num],
+    deleted: false,
+    pendingSync: true,
+    updatedAt: new Date().toISOString()
+  };
+  saveLocalStalls();
+  renderAllStalls();
+  renderBinList();
+  await pushStallToRemote(stalls[num], { forceUnlock: true, wasChecked: false });
+  showToast(`Stall #${num} restored!`);
+}
+
+async function restoreAllDeletedStalls() {
+  const deletedList = getDeletedStallsList();
+  if (deletedList.length === 0) return;
+  const ok = window.confirm(`Restore all ${deletedList.length} deleted stall(s)?`);
+  if (!ok) return;
+
+  for (const s of deletedList) {
+    stalls[s.stallNumber] = {
+      ...s,
+      deleted: false,
+      pendingSync: true,
+      updatedAt: new Date().toISOString()
+    };
+  }
+  saveLocalStalls();
+  renderAllStalls();
+  renderBinList();
+  for (const s of deletedList) {
+    await pushStallToRemote(stalls[s.stallNumber], { forceUnlock: true, wasChecked: false });
+  }
+  showToast(`Restored ${deletedList.length} stall(s).`);
+}
+
+if (openBinBtn) openBinBtn.addEventListener("click", openBinModal);
+if (openBinBottomBtn) openBinBottomBtn.addEventListener("click", openBinModal);
+if (closeBinModal) closeBinModal.addEventListener("click", closeBinDialog);
+if (closeBinFooterBtn) closeBinFooterBtn.addEventListener("click", closeBinDialog);
+if (restoreAllBinBtn) restoreAllBinBtn.addEventListener("click", restoreAllDeletedStalls);
+if (binModal) {
+  binModal.addEventListener("click", (e) => {
+    if (e.target === binModal) closeBinDialog();
+  });
+}
+if (binList) {
+  binList.addEventListener("click", async (e) => {
+    const btn = e.target.closest('[data-action="restore-one"]');
+    if (!btn) return;
+    const num = Number(btn.dataset.stall);
+    await restoreSingleStall(num);
   });
 }
 
@@ -1308,7 +1395,7 @@ function jumpToStall() {
     return;
   }
   if (stalls[num] && stalls[num].deleted) {
-    showToast(`Stall #${num} was deleted. Use "Restore Deleted" at the bottom to bring it back.`);
+    showToast(`Stall #${num} is in the Bin. Open Bin to restore it.`);
     return;
   }
   activeFilter = "all";
